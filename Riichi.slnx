@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Riichi.Common/Riichi.Common.csproj" />
+  <Project Path="Riichi.Core/Riichi.Core.csproj" />
+</Solution>
