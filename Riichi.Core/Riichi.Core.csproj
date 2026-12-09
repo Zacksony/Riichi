@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Riichi.Binary\Riichi.Binary.csproj" />
     <ProjectReference Include="..\Riichi.Common\Riichi.Common.csproj" />
   </ItemGroup>
 

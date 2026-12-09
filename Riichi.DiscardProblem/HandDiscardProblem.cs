@@ -1,15 +1,20 @@
-﻿using Riichi.Core;
+﻿using Riichi.Binary;
+using Riichi.Core;
 
 namespace Riichi.DiscardProblem;
 
 /// <summary>Pairs a hand with the game state for a discard decision.</summary>
 /// <param name="globalGameState">The round information and visible dora indicators.</param>
 /// <param name="hand">The player's concealed tiles and declared melds before the discard.</param>
-public readonly struct HandDiscardProblem(GlobalGameState globalGameState, Hand hand) : IEquatable<HandDiscardProblem>
+public readonly struct HandDiscardProblem(GlobalGameState globalGameState, Hand hand)
+    : IEquatable<HandDiscardProblem>, IUnmanagedFixedBinarySerializable<HandDiscardProblem>
 {
     private readonly GlobalGameState _globalGameState = globalGameState;
 
     private readonly Hand _hand = hand;
+
+    /// <summary>Gets the combined size of the encoded game state and hand, in bytes.</summary>
+    public static int BinarySize => GlobalGameState.BinarySize + Hand.BinarySize;
 
     /// <summary>Gets the round information and visible dora indicators.</summary>
     public GlobalGameState GlobalGameState => _globalGameState;
@@ -45,6 +50,36 @@ public readonly struct HandDiscardProblem(GlobalGameState globalGameState, Hand 
             }
             return true;
         }
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{HandDiscardProblem}.Serialize"/>
+    /// <remarks>The eight-byte game state precedes the 16-byte hand.</remarks>
+    public static void Serialize(in HandDiscardProblem value, Span<byte> destination)
+    {
+        if (destination.Length < BinarySize)
+        {
+            throw new ArgumentException($"Destination too small ({destination.Length} < {BinarySize}).", nameof(destination));
+        }
+
+        // Writing the state can overwrite the source hand when the buffers overlap.
+        Hand hand = value._hand;
+        GlobalGameState.Serialize(in value._globalGameState, destination);
+        Hand.Serialize(in hand, destination[GlobalGameState.BinarySize..]);
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{HandDiscardProblem}.Deserialize"/>
+    /// <remarks>Both components are validated. <see cref="IsValid"/> indicates whether the pair permits a discard.</remarks>
+    public static HandDiscardProblem Deserialize(ReadOnlySpan<byte> source)
+    {
+        if (source.Length < BinarySize)
+        {
+            throw new ArgumentException($"Source too small ({source.Length} < {BinarySize}).", nameof(source));
+        }
+
+        GlobalGameState globalGameState = GlobalGameState.Deserialize(source);
+        Hand hand = Hand.Deserialize(source[GlobalGameState.BinarySize..]);
+
+        return new(globalGameState, hand);
     }
 
     /// <summary>Tests whether the hand and game state match those of another discard problem.</summary>

@@ -1,9 +1,11 @@
-﻿using Riichi.Common;
+﻿using Riichi.Binary;
+using Riichi.Common;
+using System.Buffers.Binary;
 
 namespace Riichi.Core;
 
 /// <summary>Stores the winds, round and turn numbers, honba count, and visible dora indicators.</summary>
-public readonly struct GlobalGameState : IEquatable<GlobalGameState>
+public readonly struct GlobalGameState : IEquatable<GlobalGameState>, IUnmanagedFixedBinarySerializable<GlobalGameState>
 {
     /// <summary>The maximum number of visible dora indicators.</summary>
     public const int MaxDoraIndicatorCount = 5;
@@ -24,6 +26,9 @@ public readonly struct GlobalGameState : IEquatable<GlobalGameState>
     private const ulong ValidMask = 1UL << 63;
 
     private GlobalGameState(ulong data) => _data = data;
+
+    /// <summary>Gets the eight-byte size of an encoded game state.</summary>
+    public static int BinarySize => 8;
 
     /// <summary>Gets the number of stored dora indicators.</summary>
     public int DoraIndicatorCount => (int)((_data >> DoraCountShift) & 0b111);
@@ -71,7 +76,40 @@ public readonly struct GlobalGameState : IEquatable<GlobalGameState>
         result = state.Result;
         return state.Succeed;
     }
-    
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{GlobalGameState}.Serialize"/>
+    public static void Serialize(in GlobalGameState value, Span<byte> destination)
+    {
+        if (!BinaryPrimitives.TryWriteUInt64LittleEndian(destination, value._data))
+            throw new ArgumentException($"Destination too small ({destination.Length} < {BinarySize}).", nameof(destination));
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{GlobalGameState}.Deserialize"/>
+    /// <remarks>Eight zero bytes represent the default, invalid game state.</remarks>
+    public static GlobalGameState Deserialize(ReadOnlySpan<byte> source)
+    {
+        if (!BinaryPrimitives.TryReadUInt64LittleEndian(source, out ulong data))
+            throw new ArgumentException($"Source too small ({source.Length} < {BinarySize}).", nameof(source));
+        if (data == 0)
+            return default;
+
+        var state = new GlobalGameState(data);
+        int count = state.DoraIndicatorCount;
+        if (!state.IsValid || count > MaxDoraIndicatorCount)
+            throw new FormatException("Invalid game state marker or dora indicator count.");
+
+        Span<Tile> indicators = stackalloc Tile[count];
+        for (int i = 0; i < count; i++)
+            indicators[i] = state.GetDoraIndicator(i);
+
+        Optional<GlobalGameState> canonical = CreateInternal(indicators, state.RoundWind, state.SeatWind,
+            state.RoundNumber, state.TurnNumber, state.Honba);
+        if (!canonical.Succeed || canonical.Result != state)
+            throw new FormatException("Invalid indicators, unused slots, or reserved bits in the game state.", canonical.Exception);
+
+        return state;
+    }
+
     /// <summary>Returns the dora indicator at the zero-based index in reveal order.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The index is outside the stored indicators.</exception>
     public Tile GetDoraIndicator(int index)

@@ -1,10 +1,12 @@
+using Riichi.Binary;
 using Riichi.Common;
+using System.Buffers.Binary;
 
 namespace Riichi.Core;
 
 /// <summary>Represents a declared chi, pon, or kan with its tiles in sorted order and any known called or added tile.</summary>
 /// <remarks>Regular and red fives of the same suit share a face. A meld may contain at most one red five.</remarks>
-public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpanParsable<Meld>
+public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpanParsable<Meld>, IUnmanagedFixedBinarySerializable<Meld>
 {
     private const int TypeShift = 6;
     private const int SourceShift = 9;
@@ -17,6 +19,9 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
     private readonly ushort _data;
 
     private Meld(ushort data) => _data = data;
+
+    /// <summary>Gets the two-byte size of an encoded meld.</summary>
+    public static int BinarySize => 2;
 
     internal ushort EncodedData => _data;
 
@@ -90,7 +95,6 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
         | ((int)Source << 5) | ((HasRedDora ? 1 : 0) << 4)
         | (((_data >> CalledShift) & 3) << 2) | ((_data >> AddedShift) & 3);
 
-
     /// <summary>Gets the tile at the given zero-based index in the sorted meld.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the meld's tile range.</exception>
     public Tile this[int index]
@@ -157,6 +161,27 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
         return Pack(pon.BaseFaceCode, MeldType.Kakan, pon.Source, red, called, GetAddedIndex(red, addedTile));
     }
 
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Meld}.Serialize"/>
+    public static void Serialize(in Meld value, Span<byte> destination)
+    {
+        if (!BinaryPrimitives.TryWriteUInt16LittleEndian(destination, value._data))
+            throw new ArgumentException($"Destination too small ({destination.Length} < {BinarySize}).", nameof(destination));
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Meld}.Deserialize"/>
+    /// <remarks>Two zero bytes represent the default, invalid meld.</remarks>
+    public static Meld Deserialize(ReadOnlySpan<byte> source)
+    {
+        if (!BinaryPrimitives.TryReadUInt16LittleEndian(source, out ushort data))
+            throw new ArgumentException($"Source too small ({source.Length} < {BinarySize}).", nameof(source));
+
+        var meld = new Meld(data);
+        if (data != 0 && !meld.IsCanonicalGroup())
+            throw new FormatException($"Invalid meld encoding 0x{data:X4}.");
+
+        return meld;
+    }
+
     /// <summary>Copies the meld's tiles in sorted order to the start of the destination.</summary>
     /// <exception cref="InvalidOperationException">The meld is invalid.</exception>
     /// <exception cref="ArgumentException">The destination has fewer than <see cref="TileCount"/> elements.</exception>
@@ -198,6 +223,24 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
     internal static Meld FromEncodedData(ushort data)
     {
         return new(data);
+    }
+
+    internal bool IsCanonicalGroup()
+    {
+        int count = TileCount;
+        if (count == 0 || CalledTileIndex >= count)
+            return false;
+
+        // A known call belongs to the original pon, before the recorded addition.
+        if (Type == MeldType.Kakan && HasCalledTile && (!HasAddedTile || CalledTileIndex == AddedTileIndex))
+            return false;
+
+        Span<Tile> tiles = stackalloc Tile[4];
+        CopyTilesTo(tiles);
+        Optional<Meld> canonical = CreateGroup(Type, tiles[..count],
+            HasCalledTile ? CalledTile : null, HasCalledTile ? Source : MeldSource.None,
+            HasAddedTile ? AddedTile : null);
+        return canonical.Succeed && canonical.Result == this;
     }
 
     private static Optional<Meld> CreateGroup(MeldType type, ReadOnlySpan<Tile> tiles,
@@ -278,7 +321,7 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
     private static Meld Pack(int face, MeldType type, MeldSource source, bool red, int called, int added)
         => new((ushort)(face | ((int)type << TypeShift) | ((int)source << SourceShift)
             | ((red ? 1 : 0) << RedShift) | (called << CalledShift) | (added << AddedShift)));
-    
+
     /// <inheritdoc cref="Equals(Meld)"/>
     public static bool operator ==(Meld left, Meld right)
     {

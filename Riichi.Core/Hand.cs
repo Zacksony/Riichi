@@ -1,10 +1,12 @@
+using Riichi.Binary;
 using Riichi.Common;
+using System.Buffers.Binary;
 
 namespace Riichi.Core;
 
 /// <summary>An immutable hand containing concealed tiles, declared melds, and an optional drawn-tile marker.</summary>
 /// <remarks>Drawing, discarding, and declaring melds return a new hand. The caller enforces round-specific rules.</remarks>
-public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
+public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>, IUnmanagedFixedBinarySerializable<Hand>
 {
     /// <summary>The maximum effective tile count for a hand.</summary>
     public const int MaxEffectiveCount = 14;
@@ -29,6 +31,9 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
     private readonly UInt128 _data;
 
     private Hand(UInt128 data) => _data = data;
+
+    /// <summary>Gets the 16-byte size of an encoded hand.</summary>
+    public static int BinarySize => 16;
 
     /// <summary>Gets a hand with no concealed tiles or declared melds.</summary>
     public static Hand Empty => default;
@@ -120,6 +125,45 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         concealed.CopyTo(sortedTiles);
         melds.CopyTo(sortedMelds);
         return CreateFromBuffers(sortedTiles, sortedMelds, drawnTileIndex).ThrowIfFailed().Result;
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Hand}.Serialize"/>
+    public static void Serialize(in Hand value, Span<byte> destination)
+    {
+        if (!BinaryPrimitives.TryWriteUInt128LittleEndian(destination, value._data))
+            throw new ArgumentException($"Destination too small ({destination.Length} < {BinarySize}).", nameof(destination));
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Hand}.Deserialize"/>
+    /// <remarks>Tiles and melds must be in their canonical order. Unused bits must be zero.</remarks>
+    public static Hand Deserialize(ReadOnlySpan<byte> source)
+    {
+        if (!BinaryPrimitives.TryReadUInt128LittleEndian(source, out UInt128 data))
+            throw new ArgumentException($"Source too small ({source.Length} < {BinarySize}).", nameof(source));
+
+        var hand = new Hand(data);
+        int concealedCount = hand.ConcealedCount;
+        int meldCount = hand.MeldCount;
+        int drawn = hand.DrawnTileIndex;
+        if (!FitsCapacity(concealedCount, meldCount) || drawn >= concealedCount)
+            throw new FormatException("Invalid hand size or drawn tile index.");
+
+        Span<Tile> tiles = stackalloc Tile[concealedCount];
+        Span<Meld> melds = stackalloc Meld[meldCount];
+        hand.CopyConcealedTo(tiles);
+        hand.CopyMeldsTo(melds);
+        foreach (Meld meld in melds)
+        {
+            if (!meld.IsCanonicalGroup())
+                throw new FormatException("Invalid declared meld in the encoded hand.");
+        }
+
+        // Repacking also checks sort order, the first matching draw, and zero padding.
+        Optional<Hand> canonical = CreateFromBuffers(tiles, melds, drawn);
+        if (!canonical.Succeed || canonical.Result != hand)
+            throw new FormatException("Invalid or noncanonical hand encoding.", canonical.Exception);
+
+        return hand;
     }
 
     /// <summary>Returns the declared meld at the given zero-based index in sorted order.</summary>
@@ -233,18 +277,6 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         bool replacesDrawn = index == DrawnTileIndex;
         Hand next = RemoveAt(index).Add(tile);
         return replacesDrawn ? next.WithDrawnTileIndex(next.IndexOf(tile)) : next;
-    }
-
-    private Hand WithConcealedPayload(UInt128 payload, int count, int drawn)
-    {
-        UInt128 clearMask = LowMask(ConcealedCount * 8)
-                          | ((UInt128)0xF << CountShift)
-                          | ((UInt128)0xF << DrawnShift);
-
-        return new Hand((_data & ~clearMask)
-                      | payload
-                      | ((UInt128)count << CountShift)
-                      | ((UInt128)(drawn + 1) << DrawnShift));
     }
 
     /// <summary>Replaces all declared melds and validates the new melds together with the concealed tiles.</summary>
@@ -545,6 +577,18 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
                 reds += redCount;
             }
         }
+    }
+
+    private Hand WithConcealedPayload(UInt128 payload, int count, int drawn)
+    {
+        UInt128 clearMask = LowMask(ConcealedCount * 8)
+                          | ((UInt128)0xF << CountShift)
+                          | ((UInt128)0xF << DrawnShift);
+
+        return new Hand((_data & ~clearMask)
+                      | payload
+                      | ((UInt128)count << CountShift)
+                      | ((UInt128)(drawn + 1) << DrawnShift));
     }
 
     /// <inheritdoc cref="Equals(Hand)"/>

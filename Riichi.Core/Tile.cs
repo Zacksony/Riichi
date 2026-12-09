@@ -1,10 +1,11 @@
-﻿using Riichi.Common;
+﻿using Riichi.Binary;
+using Riichi.Common;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Riichi.Core;
 
 /// <summary>Represents a riichi mahjong tile by its type, rank, and red-five flag.</summary>
-public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable<Tile>
+public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable<Tile>, IUnmanagedFixedBinarySerializable<Tile>
 {
     private const byte TileTypeMask = 0b_1110_0000;
     private const byte ValueMask = 0b_0001_1110;
@@ -24,6 +25,9 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
     private readonly byte _data;
 
     private Tile(byte data) => _data = data;
+
+    /// <summary>Gets the one-byte size of an encoded tile.</summary>
+    public static int BinarySize => 1;
 
     internal byte EncodedData => _data;
 
@@ -209,6 +213,32 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
     private static Tile CreateWithoutCheckInternal(TileType tileType, int value, bool isRedDora)
     {
         return new Tile((byte)((int)tileType | ((value - 1) << ValueShift) | (isRedDora ? 1 : 0)));
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Tile}.Serialize"/>
+    public static void Serialize(in Tile value, Span<byte> destination)
+    {
+        if (destination.Length < BinarySize)
+        {
+            throw new ArgumentException($"Destination too small ({destination.Length} < {BinarySize}).", nameof(destination));
+        }
+
+        destination[0] = value._data;
+    }
+
+    /// <inheritdoc cref="IUnmanagedFixedBinarySerializable{Tile}.Deserialize"/>
+    public static Tile Deserialize(ReadOnlySpan<byte> source)
+    {
+        if (source.Length < BinarySize)
+        {
+            throw new ArgumentException($"Source too small ({source.Length} < {BinarySize}).", nameof(source));
+        }
+
+        var tile = new Tile(source[0]);
+        if (!IsTileValid(tile.Type, tile.Value, tile.IsRedDora))
+            throw new FormatException($"Invalid tile encoding 0x{source[0]:X2}.");
+
+        return tile;
     }
 
     /// <inheritdoc cref="Equals(Tile)"/>
