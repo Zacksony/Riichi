@@ -84,6 +84,7 @@ public readonly partial struct Hand
     }
 
     /// <summary>Formats the concealed tiles, each meld, and the optional draw (such as <c>;5m</c>) separated by single spaces. An empty hand yields an empty string.</summary>
+    /// <remarks>Melds sort by base face, meld type, red-five presence, and the added tile when distinguished in MPSZ.</remarks>
     public override string ToString()
     {
         if (IsEmpty)
@@ -93,11 +94,14 @@ public readonly partial struct Hand
         Span<Tile> tiles = stackalloc Tile[MaxEffectiveCount];
         CopyConcealedTo(tiles);
         TileNotation.AppendTiles(text, tiles[..ConcealedCount], DrawnTileIndex);
-        for (int i = 0; i < MeldCount; i++)
+        Span<Meld> melds = stackalloc Meld[MeldCount];
+        CopyMeldsTo(melds);
+        melds.Sort(static (left, right) => left.NotationSortKey.CompareTo(right.NotationSortKey));
+        foreach (Meld meld in melds)
         {
             if (text.Length > 0)
                 text.Append(' ');
-            GetMeld(i).AppendTo(text);
+            meld.AppendTo(text);
         }
         if (DrawnTile is Tile drawn)
         {

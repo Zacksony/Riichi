@@ -101,42 +101,6 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         }
     }
 
-    /// <summary>Returns the declared meld at the given zero-based index in sorted order.</summary>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the declared meld range.</exception>
-    public Meld GetMeld(int index)
-    {
-        CheckIndex(index, MeldCount);
-        return Meld.FromEncodedData(GetMeldCode(index));
-    }
-
-    private ushort GetMeldCode(int index) =>
-        (ushort)((_data >> (PayloadBits - (index + 1) * MeldBits)) & (UInt128)0xFFFF);
-
-    private MeldType GetMeldType(int index) =>
-        Meld.FromEncodedData(GetMeldCode(index)).Type;
-
-    /// <summary>Copies all concealed tiles, including any marked drawn tile, to the start of the destination in sorted order.</summary>
-    /// <exception cref="ArgumentException">The destination has fewer than <see cref="ConcealedCount"/> elements.</exception>
-    public void CopyConcealedTo(Span<Tile> destination)
-    {
-        if (destination.Length < ConcealedCount)
-            throw new ArgumentException("Destination is too small.", nameof(destination));
-
-        for (int i = 0; i < ConcealedCount; i++)
-            destination[i] = this[i];
-    }
-
-    /// <summary>Copies the sorted melds to the start of the destination.</summary>
-    /// <exception cref="ArgumentException">The destination has fewer than <see cref="MeldCount"/> elements.</exception>
-    public void CopyMeldsTo(Span<Meld> destination)
-    {
-        if (destination.Length < MeldCount)
-            throw new ArgumentException("Destination is too small.", nameof(destination));
-
-        for (int i = 0; i < MeldCount; i++)
-            destination[i] = GetMeld(i);
-    }
-
     /// <summary>Validates and sorts the concealed tiles and melds to create a hand. A hand may contain up to four tiles of each face and one red five per numbered suit.</summary>
     /// <param name="concealed">The concealed tiles, including the tile to mark as drawn, if any.</param>
     /// <param name="melds">The declared melds. The span may be empty.</param>
@@ -158,50 +122,34 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         return CreateFromBuffers(sortedTiles, sortedMelds, drawnTileIndex).ThrowIfFailed().Result;
     }
 
-    private static Optional<Hand> CreateFromBuffers(Span<Tile> concealed, Span<Meld> melds, int drawnTileIndex)
+    /// <summary>Returns the declared meld at the given zero-based index in sorted order.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the declared meld range.</exception>
+    public Meld GetMeld(int index)
     {
-        Tile? drawn = drawnTileIndex < 0 ? null : concealed[drawnTileIndex];
-        concealed.Sort();
+        CheckIndex(index, MeldCount);
+        return Meld.FromEncodedData(GetMeldCode(index));
+    }
 
-        Span<byte> faceCounts = stackalloc byte[Tile.FaceCodeCount];
-        Span<byte> redCounts = stackalloc byte[Tile.SuitCount];
-        faceCounts.Clear();
-        redCounts.Clear();
+    /// <summary>Copies all concealed tiles, including any marked drawn tile, to the start of the destination in sorted order.</summary>
+    /// <exception cref="ArgumentException">The destination has fewer than <see cref="ConcealedCount"/> elements.</exception>
+    public void CopyConcealedTo(Span<Tile> destination)
+    {
+        if (destination.Length < ConcealedCount)
+            throw new ArgumentException("Destination is too small.", nameof(destination));
 
-        foreach (Tile tile in concealed)
-        {
-            if (tile.ValidateAndCount(faceCounts, redCounts) is { } error)
-                return Optional<Hand>.Failed(error);
-        }
+        for (int i = 0; i < ConcealedCount; i++)
+            destination[i] = this[i];
+    }
 
-        foreach (Meld meld in melds)
-        {
-            if (!meld.IsValid)
-                return Optional<Hand>.Failed(new ArgumentException("Invalid meld.", nameof(melds)));
-            for (int j = 0; j < meld.TileCount; j++)
-            {
-                if (meld[j].ValidateAndCount(faceCounts, redCounts) is { } error)
-                    return Optional<Hand>.Failed(error);
-            }
-        }
-        melds.Sort();
+    /// <summary>Copies the sorted melds to the start of the destination.</summary>
+    /// <exception cref="ArgumentException">The destination has fewer than <see cref="MeldCount"/> elements.</exception>
+    public void CopyMeldsTo(Span<Meld> destination)
+    {
+        if (destination.Length < MeldCount)
+            throw new ArgumentException("Destination is too small.", nameof(destination));
 
-        UInt128 data = (UInt128)0;
-        for (int i = 0; i < concealed.Length; i++)
-            data |= (UInt128)concealed[i].EncodedData << (i * 8);
-
-        for (int i = 0; i < melds.Length; i++)
-            data |= (UInt128)melds[i].EncodedData << (PayloadBits - (i + 1) * MeldBits);
-
-        // Identical Tile values have no individual physical identity.
-        // Use the first equal tile as the canonical drawn-tile index.
-        int drawnCode = drawn.HasValue ? concealed.IndexOf(drawn.Value) + 1 : 0;
-
-        data |= (UInt128)concealed.Length << CountShift;
-        data |= (UInt128)melds.Length << MeldCountShift;
-        data |= (UInt128)drawnCode << DrawnShift;
-
-        return Optional<Hand>.Successful(new Hand(data));
+        for (int i = 0; i < MeldCount; i++)
+            destination[i] = GetMeld(i);
     }
 
     /// <summary>Marks the specified concealed tile as drawn, using the first equal tile in sorted order. Pass <c>-1</c> to clear the marker.</summary>
@@ -286,8 +234,6 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         Hand next = RemoveAt(index).Add(tile);
         return replacesDrawn ? next.WithDrawnTileIndex(next.IndexOf(tile)) : next;
     }
-
-    private static UInt128 LowMask(int bits) => ((UInt128)1 << bits) - (UInt128)1;
 
     private Hand WithConcealedPayload(UInt128 payload, int count, int drawn)
     {
@@ -451,6 +397,115 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         return ignoreRedDora ? total : tile.IsRedDora ? reds : total - reds;
     }
 
+    /// <summary>Tests whether two hands have identical concealed tiles, declared melds, and drawn-tile markers.</summary>
+    public bool Equals(Hand other)
+    {
+        return _data == other._data;
+    }
+
+    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Hand"/> equal to this hand.</summary>
+    public override bool Equals(object? obj)
+    {
+        return obj is Hand other && Equals(other);
+    }
+
+    /// <summary>Returns a hash code for the concealed tiles, declared melds, and drawn-tile marker.</summary>
+    public override int GetHashCode()
+    {
+        return _data.GetHashCode();
+    }
+
+    private static void RemoveMatching(Span<Tile> tiles, ref int count, Tile tile)
+    {
+        int index = tiles[..count].IndexOf(tile);
+        if (index < 0)
+            throw new InvalidOperationException("Required tile is not in the concealed hand.");
+
+        tiles[(index + 1)..count].CopyTo(tiles[index..]);
+        count--;
+    }
+
+    private static bool FitsCapacity(int concealedCount, int meldCount) =>
+        meldCount <= MaxMeldCount && concealedCount <= MaxEffectiveCount - 3 * meldCount;
+
+    private static void CheckCapacity(int concealedCount, int meldCount)
+    {
+        if (!FitsCapacity(concealedCount, meldCount))
+            throw new ArgumentException(CapacityError);
+    }
+
+    private static void CheckIndex(int index, int count)
+    {
+        if (index < 0 || index >= count)
+            throw new ArgumentOutOfRangeException(nameof(index));
+    }
+
+    private static void CheckDrawnIndex(int index, int count)
+    {
+        if (index < -1 || index >= count)
+            throw new ArgumentOutOfRangeException(nameof(index));
+    }
+
+    private static Optional<Hand> CreateFromBuffers(Span<Tile> concealed, Span<Meld> melds, int drawnTileIndex)
+    {
+        Tile? drawn = drawnTileIndex < 0 ? null : concealed[drawnTileIndex];
+        concealed.Sort();
+
+        Span<byte> faceCounts = stackalloc byte[Tile.FaceCodeCount];
+        Span<byte> redCounts = stackalloc byte[Tile.SuitCount];
+        faceCounts.Clear();
+        redCounts.Clear();
+
+        foreach (Tile tile in concealed)
+        {
+            if (tile.ValidateAndCount(faceCounts, redCounts) is { } error)
+                return Optional<Hand>.Failed(error);
+        }
+
+        foreach (Meld meld in melds)
+        {
+            if (!meld.IsValid)
+                return Optional<Hand>.Failed(new ArgumentException("Invalid meld.", nameof(melds)));
+            for (int j = 0; j < meld.TileCount; j++)
+            {
+                if (meld[j].ValidateAndCount(faceCounts, redCounts) is { } error)
+                    return Optional<Hand>.Failed(error);
+            }
+        }
+        melds.Sort();
+
+        UInt128 data = (UInt128)0;
+        for (int i = 0; i < concealed.Length; i++)
+            data |= (UInt128)concealed[i].EncodedData << (i * 8);
+
+        for (int i = 0; i < melds.Length; i++)
+            data |= (UInt128)melds[i].EncodedData << (PayloadBits - (i + 1) * MeldBits);
+
+        // Identical Tile values have no individual physical identity.
+        // Use the first equal tile as the canonical drawn-tile index.
+        int drawnCode = drawn.HasValue ? concealed.IndexOf(drawn.Value) + 1 : 0;
+
+        data |= (UInt128)concealed.Length << CountShift;
+        data |= (UInt128)melds.Length << MeldCountShift;
+        data |= (UInt128)drawnCode << DrawnShift;
+
+        return Optional<Hand>.Successful(new Hand(data));
+    }
+
+    private static UInt128 LowMask(int bits) => ((UInt128)1 << bits) - (UInt128)1;
+
+    private ushort GetMeldCode(int index) =>
+        (ushort)((_data >> (PayloadBits - (index + 1) * MeldBits)) & (UInt128)0xFFFF);
+
+    private MeldType GetMeldType(int index) =>
+        Meld.FromEncodedData(GetMeldCode(index)).Type;
+
+    private void RequireEffectiveCount(int count)
+    {
+        if (EffectiveCount != count)
+            throw new InvalidOperationException($"Expected {count} effective tiles.");
+    }
+
     private void CountFaceAndRed(Tile tile, out int total, out int reds)
     {
         int face = tile.EncodedData >> 1;
@@ -490,61 +545,6 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
                 reds += redCount;
             }
         }
-    }
-
-    private static void RemoveMatching(Span<Tile> tiles, ref int count, Tile tile)
-    {
-        int index = tiles[..count].IndexOf(tile);
-        if (index < 0)
-            throw new InvalidOperationException("Required tile is not in the concealed hand.");
-
-        tiles[(index + 1)..count].CopyTo(tiles[index..]);
-        count--;
-    }
-
-    private static bool FitsCapacity(int concealedCount, int meldCount) =>
-        meldCount <= MaxMeldCount && concealedCount <= MaxEffectiveCount - 3 * meldCount;
-
-    private static void CheckCapacity(int concealedCount, int meldCount)
-    {
-        if (!FitsCapacity(concealedCount, meldCount))
-            throw new ArgumentException(CapacityError);
-    }
-
-    private static void CheckIndex(int index, int count)
-    {
-        if (index < 0 || index >= count)
-            throw new ArgumentOutOfRangeException(nameof(index));
-    }
-
-    private static void CheckDrawnIndex(int index, int count)
-    {
-        if (index < -1 || index >= count)
-            throw new ArgumentOutOfRangeException(nameof(index));
-    }
-
-    private void RequireEffectiveCount(int count)
-    {
-        if (EffectiveCount != count)
-            throw new InvalidOperationException($"Expected {count} effective tiles.");
-    }
-
-    /// <summary>Tests whether two hands have identical concealed tiles, declared melds, and drawn-tile markers.</summary>
-    public bool Equals(Hand other)
-    {
-        return _data == other._data;
-    }
-
-    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Hand"/> equal to this hand.</summary>
-    public override bool Equals(object? obj)
-    {
-        return obj is Hand other && Equals(other);
-    }
-
-    /// <summary>Returns a hash code for the concealed tiles, declared melds, and drawn-tile marker.</summary>
-    public override int GetHashCode()
-    {
-        return _data.GetHashCode();
     }
 
     /// <inheritdoc cref="Equals(Hand)"/>

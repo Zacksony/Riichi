@@ -69,6 +69,7 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
 
     /// <summary>Gets the zero-based index of the called tile in sorted order, or <c>-1</c> if none is recorded.</summary>
     public int CalledTileIndex => HasCalledTile ? (_data >> CalledShift) & 3 : -1;
+
     /// <summary>Gets the zero-based index of the added tile in sorted order, or <c>-1</c> if none is known.</summary>
     public int AddedTileIndex => HasAddedTile ? (_data >> AddedShift) & 3 : -1;
 
@@ -106,20 +107,6 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
 
             return Tile.FromEncodedData((byte)((face << 1) | (red ? 1 : 0)));
         }
-    }
-
-    /// <summary>Copies the meld's tiles in sorted order to the start of the destination.</summary>
-    /// <exception cref="InvalidOperationException">The meld is invalid.</exception>
-    /// <exception cref="ArgumentException">The destination has fewer than <see cref="TileCount"/> elements.</exception>
-    public void CopyTilesTo(Span<Tile> destination)
-    {
-        if (!IsValid)
-            throw new InvalidOperationException("Invalid meld.");
-        if (destination.Length < TileCount)
-            throw new ArgumentException("Destination is too small.", nameof(destination));
-
-        for (int i = 0; i < TileCount; i++)
-            destination[i] = this[i];
     }
 
     /// <summary>Creates a chi from three consecutive tiles of one numbered suit. The group must include <paramref name="calledTile"/> from the player to the left.</summary>
@@ -168,6 +155,44 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
         int called = pon.HasCalledTile && pon.CalledTile.IsRedDora ? 3 : 0;
 
         return Pack(pon.BaseFaceCode, MeldType.Kakan, pon.Source, red, called, GetAddedIndex(red, addedTile));
+    }
+
+    /// <summary>Copies the meld's tiles in sorted order to the start of the destination.</summary>
+    /// <exception cref="InvalidOperationException">The meld is invalid.</exception>
+    /// <exception cref="ArgumentException">The destination has fewer than <see cref="TileCount"/> elements.</exception>
+    public void CopyTilesTo(Span<Tile> destination)
+    {
+        if (!IsValid)
+            throw new InvalidOperationException("Invalid meld.");
+        if (destination.Length < TileCount)
+            throw new ArgumentException("Destination is too small.", nameof(destination));
+
+        for (int i = 0; i < TileCount; i++)
+            destination[i] = this[i];
+    }
+
+    /// <summary>Compares melds by base face, type, source, red-five flag, called tile index, and added tile index, in that order.</summary>
+    public int CompareTo(Meld other)
+    {
+        return SortKey.CompareTo(other.SortKey);
+    }
+
+    /// <summary>Tests whether two melds have identical tiles, type, discard source, called tile, and added tile.</summary>
+    public bool Equals(Meld other)
+    {
+        return _data == other._data;
+    }
+
+    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Meld"/> equal to this meld.</summary>
+    public override bool Equals(object? obj)
+    {
+        return obj is Meld other && Equals(other);
+    }
+
+    /// <summary>Returns a hash code for the meld's type, tiles, source, and called and added tile indices.</summary>
+    public override int GetHashCode()
+    {
+        return _data;
     }
 
     internal static Meld FromEncodedData(ushort data)
@@ -253,31 +278,7 @@ public readonly partial struct Meld : IEquatable<Meld>, IComparable<Meld>, ISpan
     private static Meld Pack(int face, MeldType type, MeldSource source, bool red, int called, int added)
         => new((ushort)(face | ((int)type << TypeShift) | ((int)source << SourceShift)
             | ((red ? 1 : 0) << RedShift) | (called << CalledShift) | (added << AddedShift)));
-        
-    /// <summary>Compares melds by base face, type, source, red-five flag, called tile index, and added tile index, in that order.</summary>
-    public int CompareTo(Meld other)
-    {
-        return SortKey.CompareTo(other.SortKey);
-    }
-
-    /// <summary>Tests whether two melds have identical tiles, type, discard source, called tile, and added tile.</summary>
-    public bool Equals(Meld other)
-    {
-        return _data == other._data;
-    }
-
-    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Meld"/> equal to this meld.</summary>
-    public override bool Equals(object? obj)
-    {
-        return obj is Meld other && Equals(other);
-    }
-
-    /// <summary>Returns a hash code for the meld's type, tiles, source, and called and added tile indices.</summary>
-    public override int GetHashCode()
-    {
-        return _data;
-    }
-
+    
     /// <inheritdoc cref="Equals(Meld)"/>
     public static bool operator ==(Meld left, Meld right)
     {

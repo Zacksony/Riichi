@@ -1,6 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Runtime.ExceptionServices;
 
 namespace Riichi.Common;
 
@@ -32,12 +31,13 @@ public readonly record struct Optional<T>(T? Result, bool Succeed, Exception? Ex
         }
     }
 
-    /// <summary>Throws the recorded exception if the operation failed. Otherwise, returns this result.</summary>
+    /// <summary>Returns this result on success or throws the recorded exception with its original stack trace on failure.</summary>
+    /// <exception cref="InvalidOperationException">The operation failed without a recorded exception.</exception>
     public Optional<T> ThrowIfFailed()
     {
-        if (!Succeed && Exception is not null)
+        if (!Succeed)
         {
-            throw Exception;
+            ExceptionDispatchInfo.Throw(Exception ?? new InvalidOperationException("The operation failed without a recorded exception."));
         }
 
         return this;

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="NUnit" Version="4.3.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" PrivateAssets="all" />
+    <ProjectReference Include="..\Riichi.Common\Riichi.Common.csproj" />
+    <ProjectReference Include="..\Riichi.Core\Riichi.Core.csproj" />
+    <ProjectReference Include="..\Riichi.DiscardProblem\Riichi.DiscardProblem.csproj" />
+  </ItemGroup>
+</Project>

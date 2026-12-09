@@ -100,11 +100,16 @@ public readonly partial struct Meld
         return text.ToString();
     }
 
+    private int NotationAddedTileIndex => HasRedDora ? AddedTileIndex : -1;
+
+    internal (int Face, MeldType Type, bool HasRedDora, int AddedIndex) NotationSortKey =>
+        (BaseFaceCode, Type, HasRedDora, NotationAddedTileIndex);
+
     internal void AppendTo(StringBuilder text)
     {
         Span<Tile> tiles = stackalloc Tile[4];
         CopyTilesTo(tiles);
-        int added = HasRedDora ? AddedTileIndex : -1;
+        int added = NotationAddedTileIndex;
 
         text.Append('[');
         TileNotation.AppendTiles(text, tiles[..TileCount], added);

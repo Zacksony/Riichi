@@ -63,15 +63,47 @@ public readonly struct GlobalGameState : IEquatable<GlobalGameState>
 
     /// <summary>Tries to create a game state using the same bounds as <see cref="Create"/>.</summary>
     /// <returns><see langword="true"/> on success, or <see langword="false"/> with <paramref name="result"/> set to the default invalid state.</returns>
-    public static bool TryCreate(ReadOnlySpan<Tile> doraIndicators, Wind roundWind, Wind seatWind,
+    public static bool TryCreate(
+        ReadOnlySpan<Tile> doraIndicators, Wind roundWind, Wind seatWind,
         int roundNumber, int turnNumber, int honba, out GlobalGameState result)
     {
         Optional<GlobalGameState> state = CreateInternal(doraIndicators, roundWind, seatWind, roundNumber, turnNumber, honba);
         result = state.Result;
         return state.Succeed;
     }
+    
+    /// <summary>Returns the dora indicator at the zero-based index in reveal order.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the stored indicators.</exception>
+    public Tile GetDoraIndicator(int index)
+    {
+        if (index < 0 || index >= DoraIndicatorCount)
+            throw new ArgumentOutOfRangeException(nameof(index));
 
-    private static Optional<GlobalGameState> CreateInternal(ReadOnlySpan<Tile> doraIndicators, Wind roundWind,
+        byte data = (byte)((_data >> (index * 8)) & 0xFF);
+
+        return Tile.FromEncodedData(data);
+    }
+
+    /// <summary>Tests whether all fields and the ordered dora indicators match.</summary>
+    public bool Equals(GlobalGameState other)
+    {
+        return _data == other._data;
+    }
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj)
+    {
+        return obj is GlobalGameState globalGameState && _data == globalGameState._data;
+    }
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        return _data.GetHashCode();
+    }
+
+    private static Optional<GlobalGameState> CreateInternal(
+        ReadOnlySpan<Tile> doraIndicators, Wind roundWind,
         Wind seatWind, int roundNumber, int turnNumber, int honba)
     {
         if (doraIndicators.Length > MaxDoraIndicatorCount)
@@ -108,36 +140,6 @@ public readonly struct GlobalGameState : IEquatable<GlobalGameState>
         }
 
         return Optional<GlobalGameState>.Successful(new GlobalGameState(data));
-    }
-
-    /// <summary>Returns the dora indicator at the zero-based index in reveal order.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The index is outside the stored indicators.</exception>
-    public Tile GetDoraIndicator(int index)
-    {
-        if (index < 0 || index >= DoraIndicatorCount)
-            throw new ArgumentOutOfRangeException(nameof(index));
-
-        byte data = (byte)((_data >> (index * 8)) & 0xFF);
-
-        return Tile.FromEncodedData(data);
-    }
-
-    /// <summary>Tests whether all fields and the ordered dora indicators match.</summary>
-    public bool Equals(GlobalGameState other)
-    {
-        return _data == other._data;
-    }
-
-    /// <inheritdoc/>
-    public override bool Equals(object? obj)
-    {
-        return obj is GlobalGameState globalGameState && _data == globalGameState._data;
-    }
-
-    /// <inheritdoc/>
-    public override int GetHashCode()
-    {
-        return _data.GetHashCode();
     }
 
     /// <inheritdoc cref="Equals(GlobalGameState)"/>
