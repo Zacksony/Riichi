@@ -10,6 +10,8 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
     private const byte ValueMask = 0b_0001_1110;
     private const int ValueShift = 1;
     private const byte IsRedDoraMask = 0b_0000_0001;
+    internal const int SuitCount = 4;
+    internal const int FaceCodeCount = SuitCount * 16;
 
     // 0b 000   0000            0
     //    type  value(0-based)  isRedDora
@@ -141,6 +143,21 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
     internal static Tile FromEncodedData(byte data)
     {
         return new Tile(data);
+    }
+
+    internal ArgumentException? ValidateAndCount(Span<byte> faceCounts, Span<byte> redCounts, string? paramName = null)
+    {
+        if (!IsTileValid(Type, Value, IsRedDora))
+            return new ArgumentException("Invalid tile.", paramName);
+
+        // Regular and red fives count toward the same four-tile limit.
+        if (++faceCounts[_data >> 1] > 4)
+            return new ArgumentException("More than four copies of one tile face.", paramName);
+
+        if (IsRedDora && ++redCounts[_data >> 5] > 1)
+            return new ArgumentException("More than one red five in the same suit.", paramName);
+
+        return null;
     }
 
     private static Optional<Tile> CreateInternal(TileType tileType, int value, bool isRedDora)

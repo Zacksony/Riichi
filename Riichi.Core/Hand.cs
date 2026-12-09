@@ -8,8 +8,10 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
 {
     /// <summary>The maximum effective tile count for a hand.</summary>
     public const int MaxEffectiveCount = 14;
+
     /// <summary>The maximum number of declared melds, including concealed kans.</summary>
     public const int MaxMeldCount = 4;
+
     private const string CapacityError = "Hand exceeds fourteen effective slots or four melds.";
 
     // Bits  0..111: loose tiles grow upward (8 bits each).
@@ -33,22 +35,29 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
 
     /// <summary>Gets the number of concealed tiles, including any marked drawn tile.</summary>
     public int ConcealedCount => (int)((_data >> CountShift) & (UInt128)0xF);
+
     /// <summary>Gets the number of declared melds, including concealed kans.</summary>
     public int MeldCount => (int)((_data >> MeldCountShift) & (UInt128)0x7);
+
     /// <summary>Gets the zero-based index of the first tile matching the draw among the sorted concealed tiles, or <c>-1</c> if none is marked.</summary>
     public int DrawnTileIndex => (int)((_data >> DrawnShift) & (UInt128)0xF) - 1;
 
     // A declared kan occupies three effective slots, but contains four tiles.
     /// <summary>Gets the concealed tile count plus three for each declared meld, including each kan.</summary>
     public int EffectiveCount => ConcealedCount + 3 * MeldCount;
+
     /// <summary>Gets the total number of physical tiles, counting each kan as four.</summary>
     public int PhysicalCount => EffectiveCount + KanCount;
+
     /// <summary>Indicates whether a drawn tile is marked.</summary>
     public bool HasDrawnTile => DrawnTileIndex >= 0;
+
     /// <summary>Gets the marked drawn tile, or <see langword="null"/> if none is marked.</summary>
     public Tile? DrawnTile => HasDrawnTile ? this[DrawnTileIndex] : null;
+
     /// <summary>Indicates whether the hand has neither concealed tiles nor declared melds.</summary>
     public bool IsEmpty => EffectiveCount == 0;
+
     /// <summary>Indicates whether the hand has exactly 14 effective tiles.</summary>
     public bool IsCompleteSize => EffectiveCount == 14; // Does not imply agari.
 
@@ -154,15 +163,14 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
         Tile? drawn = drawnTileIndex < 0 ? null : concealed[drawnTileIndex];
         concealed.Sort();
 
-        // Face codes are 0..63 (four suits with 16 slots each).
-        Span<byte> faceCounts = stackalloc byte[64];
-        Span<byte> redCounts = stackalloc byte[4];
+        Span<byte> faceCounts = stackalloc byte[Tile.FaceCodeCount];
+        Span<byte> redCounts = stackalloc byte[Tile.SuitCount];
         faceCounts.Clear();
         redCounts.Clear();
 
         foreach (Tile tile in concealed)
         {
-            if (ValidateAndCount(tile, faceCounts, redCounts) is { } error)
+            if (tile.ValidateAndCount(faceCounts, redCounts) is { } error)
                 return Optional<Hand>.Failed(error);
         }
 
@@ -172,7 +180,7 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
                 return Optional<Hand>.Failed(new ArgumentException("Invalid meld.", nameof(melds)));
             for (int j = 0; j < meld.TileCount; j++)
             {
-                if (ValidateAndCount(meld[j], faceCounts, redCounts) is { } error)
+                if (meld[j].ValidateAndCount(faceCounts, redCounts) is { } error)
                     return Optional<Hand>.Failed(error);
             }
         }
@@ -519,25 +527,6 @@ public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
     {
         if (EffectiveCount != count)
             throw new InvalidOperationException($"Expected {count} effective tiles.");
-    }
-
-    private static ArgumentException? ValidateAndCount(
-        Tile tile, Span<byte> faceCounts, Span<byte> redCounts)
-    {
-        if (!Tile.IsTileValid(tile.Type, tile.Value, tile.IsRedDora))
-            return new ArgumentException("Invalid tile.");
-
-        int raw = tile.EncodedData;
-
-        // Ignore the red bit for the four-per-face limit.
-        if (++faceCounts[raw >> 1] > 4)
-            return new ArgumentException("More than four copies of one tile face.");
-
-        // Matches the one-red-per-suit policy in the Meld.
-        if (tile.IsRedDora && ++redCounts[raw >> 5] > 1)
-            return new ArgumentException("More than one red five in the same suit.");
-
-        return null;
     }
 
     /// <summary>Tests whether two hands have identical concealed tiles, declared melds, and drawn-tile markers.</summary>
