@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Riichi.Core;
 
+/// <summary>Represents a riichi mahjong tile by its type, rank, and red-five flag.</summary>
 public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable<Tile>
 {
     private const byte TileTypeMask = 0b_1110_0000;
@@ -24,41 +25,52 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
 
     internal byte EncodedData => _data;
 
+    /// <summary>Gets the tile type.</summary>
     public TileType Type => (TileType)(_data & TileTypeMask);
 
+    /// <summary>Gets the rank (1 to 9 for suited tiles, 1 to 7 for honors). A red five has rank 5.</summary>
     public int Value => ((_data & ValueMask) >> ValueShift) + 1;
 
+    /// <summary>Indicates whether this tile is a red five.</summary>
     public bool IsRedDora => (_data & IsRedDoraMask) == 1;
 
+    /// <summary>Gets the MPSZ suit character (<c>m</c>, <c>p</c>, <c>s</c>, or <c>z</c>).</summary>
     public char TypeId => Type.Id;
 
+    /// <summary>Gets the MPSZ rank character, with <c>0</c> denoting a red five.</summary>
     public char ValueId => (char)(IsRedDora ? '0' : ('0' + Value));
 
+    /// <summary>Tests whether two tiles have the same type, rank, and red-five flag.</summary>
     public bool Equals(Tile other)
     {
         return _data == other._data;
     }
 
+    /// <summary>Compares by type (characters, circles, bamboos, honors), then by rank. A regular five sorts before a red five of the same suit.</summary>
     public int CompareTo(Tile other)
     {
         return _data - other._data;
     }
 
+    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Tile"/> equal to this tile.</summary>
     public override bool Equals(object? obj)
     {
         return obj is Tile tile && _data == tile._data;
     }
 
+    /// <summary>Returns a hash code for the tile type, rank, and red-five flag.</summary>
     public override int GetHashCode()
     {
         return _data;
     }
 
+    /// <summary>Returns the two-character MPSZ code, such as <c>1z</c> or <c>0p</c>.</summary>
     public override string ToString()
     {
         return new string([ValueId, TypeId]);
     }
 
+    /// <summary>Checks that the rank is valid for the tile type and that only a suited five is marked red.</summary>
     public static bool IsTileValid(TileType tileType, int value, bool isRedDora)
     {
         return tileType switch
@@ -75,11 +87,15 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
         };
     }
 
+    /// <summary>Creates a tile with the given type, rank, and red-five flag. Pass a rank of 5 for a red five.</summary>
+    /// <exception cref="InvalidOperationException">The tile type, rank, and red-five flag form an invalid combination.</exception>
     public static Tile Create(TileType tileType, int value, bool isRedDora)
     {
         return CreateInternal(tileType, value, isRedDora).ThrowIfFailed().Result;
     }
 
+    /// <summary>Tries to create a tile with the given type, rank, and red-five flag.</summary>
+    /// <returns><see langword="true"/> on success, or <see langword="false"/> with <paramref name="result"/> set to its default value.</returns>
     public static bool TryCreate(TileType tileType, int value, bool isRedDora, out Tile result)
     {
         Optional<Tile> createResult = CreateInternal(tileType, value, isRedDora);
@@ -87,12 +103,16 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
         return createResult.Succeed;
     }
 
+    /// <inheritdoc cref="Parse(ReadOnlySpan{char}, IFormatProvider)"/>
+    /// <exception cref="ArgumentNullException"><paramref name="s"/> is <see langword="null"/>.</exception>
     public static Tile Parse(string s, IFormatProvider? provider)
     {
         ArgumentNullException.ThrowIfNull(s);
         return ParseInternal(s).ThrowIfFailed().Result;
     }
 
+    /// <inheritdoc cref="TryParse(ReadOnlySpan{char}, IFormatProvider, out Tile)"/>
+    /// <remarks>Returns <see langword="false"/> for <see langword="null"/> input.</remarks>
     public static bool TryParse([NotNullWhen(true)] string? s, IFormatProvider? provider, [MaybeNullWhen(false)] out Tile result)
     {
         Optional<Tile> parseResult = ParseInternal(s);
@@ -100,11 +120,17 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
         return parseResult.Succeed;
     }
 
+    /// <summary>Parses exactly one ASCII digit followed by one lowercase MPSZ suit character.</summary>
+    /// <param name="s">The tile code. Use <c>0</c> for a red five.</param>
+    /// <param name="provider">Ignored. MPSZ notation is culture independent.</param>
+    /// <exception cref="FormatException">The length, suit character, or rank is invalid.</exception>
     public static Tile Parse(ReadOnlySpan<char> s, IFormatProvider? provider)
     {
         return ParseInternal(s).ThrowIfFailed().Result;
     }
 
+    /// <summary>Tries to parse a two-character MPSZ code such as <c>5m</c> or <c>0p</c>.</summary>
+    /// <returns><see langword="true"/> on success, or <see langword="false"/> with <paramref name="result"/> set to its default value.</returns>
     public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, [MaybeNullWhen(false)] out Tile result)
     {
         Optional<Tile> parseResult = ParseInternal(s);
@@ -146,6 +172,12 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
         {
             return Optional<Tile>.Failed(new FormatException($"Invalid tile type id '{typeId}'."));
         }
+
+        return ParseDigit(valueId, tileType);
+    }
+
+    internal static Optional<Tile> ParseDigit(char valueId, TileType tileType)
+    {
         bool isRedDora = valueId == '0';
         int value = isRedDora ? 5 : valueId - '0';
 
@@ -162,31 +194,37 @@ public readonly struct Tile : IEquatable<Tile>, IComparable<Tile>, ISpanParsable
         return new Tile((byte)((int)tileType | ((value - 1) << ValueShift) | (isRedDora ? 1 : 0)));
     }
 
+    /// <inheritdoc cref="Equals(Tile)"/>
     public static bool operator ==(Tile left, Tile right)
     {
         return left._data == right._data;
     }
 
+    /// <summary>Tests whether the tiles differ in type, rank, or red-five flag.</summary>
     public static bool operator !=(Tile left, Tile right)
     {
         return left._data != right._data;
     }
 
+    /// <summary>Tests whether the left tile sorts before the right tile.</summary>
     public static bool operator <(Tile left, Tile right)
     {
         return left._data < right._data;
     }
 
+    /// <summary>Tests whether the left tile sorts before or is equal to the right tile.</summary>
     public static bool operator <=(Tile left, Tile right)
     {
         return left._data <= right._data;
     }
 
+    /// <summary>Tests whether the left tile sorts after the right tile.</summary>
     public static bool operator >(Tile left, Tile right)
     {
         return left._data > right._data;
     }
 
+    /// <summary>Tests whether the left tile sorts after or is equal to the right tile.</summary>
     public static bool operator >=(Tile left, Tile right)
     {
         return left._data >= right._data;

@@ -1,13 +1,16 @@
-using System;
+using Riichi.Common;
 
 namespace Riichi.Core;
 
-/// <summary>Stores the concealed tiles, declared melds, and drawn-tile marker of a hand.</summary>
-/// <remarks>Action methods update the hand shape. The caller validates round-specific rules.</remarks>
-public readonly struct Hand : IEquatable<Hand>
+/// <summary>An immutable hand containing concealed tiles, declared melds, and an optional drawn-tile marker.</summary>
+/// <remarks>Drawing, discarding, and declaring melds return a new hand. The caller enforces round-specific rules.</remarks>
+public readonly partial struct Hand : IEquatable<Hand>, ISpanParsable<Hand>
 {
+    /// <summary>The maximum effective tile count for a hand.</summary>
     public const int MaxEffectiveCount = 14;
+    /// <summary>The maximum number of declared melds, including concealed kans.</summary>
     public const int MaxMeldCount = 4;
+    private const string CapacityError = "Hand exceeds fourteen effective slots or four melds.";
 
     // Bits  0..111: loose tiles grow upward (8 bits each).
     //               melds grow downward from bit 111 (16 bits each).
@@ -25,20 +28,31 @@ public readonly struct Hand : IEquatable<Hand>
 
     private Hand(UInt128 data) => _data = data;
 
+    /// <summary>Gets a hand with no concealed tiles or declared melds.</summary>
     public static Hand Empty => default;
 
+    /// <summary>Gets the number of concealed tiles, including any marked drawn tile.</summary>
     public int ConcealedCount => (int)((_data >> CountShift) & (UInt128)0xF);
+    /// <summary>Gets the number of declared melds, including concealed kans.</summary>
     public int MeldCount => (int)((_data >> MeldCountShift) & (UInt128)0x7);
+    /// <summary>Gets the zero-based index of the first tile matching the draw among the sorted concealed tiles, or <c>-1</c> if none is marked.</summary>
     public int DrawnTileIndex => (int)((_data >> DrawnShift) & (UInt128)0xF) - 1;
 
     // A declared kan occupies three effective slots, but contains four tiles.
+    /// <summary>Gets the concealed tile count plus three for each declared meld, including each kan.</summary>
     public int EffectiveCount => ConcealedCount + 3 * MeldCount;
+    /// <summary>Gets the total number of physical tiles, counting each kan as four.</summary>
     public int PhysicalCount => EffectiveCount + KanCount;
+    /// <summary>Indicates whether a drawn tile is marked.</summary>
     public bool HasDrawnTile => DrawnTileIndex >= 0;
+    /// <summary>Gets the marked drawn tile, or <see langword="null"/> if none is marked.</summary>
     public Tile? DrawnTile => HasDrawnTile ? this[DrawnTileIndex] : null;
+    /// <summary>Indicates whether the hand has neither concealed tiles nor declared melds.</summary>
     public bool IsEmpty => EffectiveCount == 0;
+    /// <summary>Indicates whether the hand has exactly 14 effective tiles.</summary>
     public bool IsCompleteSize => EffectiveCount == 14; // Does not imply agari.
 
+    /// <summary>Gets the total number of open, concealed, and added kans.</summary>
     public int KanCount
     {
         get
@@ -53,6 +67,7 @@ public readonly struct Hand : IEquatable<Hand>
         }
     }
 
+    /// <summary>Indicates whether the hand is closed (no declared melds or only concealed kans).</summary>
     public bool IsMenzen
     {
         get
@@ -66,6 +81,8 @@ public readonly struct Hand : IEquatable<Hand>
         }
     }
 
+    /// <summary>Gets the concealed tile at the given zero-based index in sorted order.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the concealed tile range.</exception>
     public Tile this[int index]
     {
         get
@@ -75,6 +92,8 @@ public readonly struct Hand : IEquatable<Hand>
         }
     }
 
+    /// <summary>Returns the declared meld at the given zero-based index in sorted order.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the declared meld range.</exception>
     public Meld GetMeld(int index)
     {
         CheckIndex(index, MeldCount);
@@ -87,6 +106,8 @@ public readonly struct Hand : IEquatable<Hand>
     private MeldType GetMeldType(int index) =>
         Meld.FromEncodedData(GetMeldCode(index)).Type;
 
+    /// <summary>Copies all concealed tiles, including any marked drawn tile, to the start of the destination in sorted order.</summary>
+    /// <exception cref="ArgumentException">The destination has fewer than <see cref="ConcealedCount"/> elements.</exception>
     public void CopyConcealedTo(Span<Tile> destination)
     {
         if (destination.Length < ConcealedCount)
@@ -96,6 +117,8 @@ public readonly struct Hand : IEquatable<Hand>
             destination[i] = this[i];
     }
 
+    /// <summary>Copies the sorted melds to the start of the destination.</summary>
+    /// <exception cref="ArgumentException">The destination has fewer than <see cref="MeldCount"/> elements.</exception>
     public void CopyMeldsTo(Span<Meld> destination)
     {
         if (destination.Length < MeldCount)
@@ -105,6 +128,12 @@ public readonly struct Hand : IEquatable<Hand>
             destination[i] = GetMeld(i);
     }
 
+    /// <summary>Validates and sorts the concealed tiles and melds to create a hand. A hand may contain up to four tiles of each face and one red five per numbered suit.</summary>
+    /// <param name="concealed">The concealed tiles, including the tile to mark as drawn, if any.</param>
+    /// <param name="melds">The declared melds. The span may be empty.</param>
+    /// <param name="drawnTileIndex">The zero-based index of the drawn tile in the input <paramref name="concealed"/> span, or <c>-1</c> to leave the draw unmarked.</param>
+    /// <exception cref="ArgumentException">A tile or meld is invalid, or the hand exceeds its size, tile copy, or red-five limits.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The index is below <c>-1</c> or at least the length of the concealed tile input.</exception>
     public static Hand Create(
         ReadOnlySpan<Tile> concealed,
         ReadOnlySpan<Meld> melds = default,
@@ -113,15 +142,17 @@ public readonly struct Hand : IEquatable<Hand>
         CheckCapacity(concealed.Length, melds.Length);
         CheckDrawnIndex(drawnTileIndex, concealed.Length);
 
-        Tile? drawn = drawnTileIndex < 0 ? null : concealed[drawnTileIndex];
-
-        Span<Tile> sortedTiles = stackalloc Tile[MaxEffectiveCount];
+        Span<Tile> sortedTiles = stackalloc Tile[concealed.Length];
+        Span<Meld> sortedMelds = stackalloc Meld[melds.Length];
         concealed.CopyTo(sortedTiles);
-        sortedTiles = sortedTiles[..concealed.Length];
-        sortedTiles.Sort();
+        melds.CopyTo(sortedMelds);
+        return CreateFromBuffers(sortedTiles, sortedMelds, drawnTileIndex).ThrowIfFailed().Result;
+    }
 
-        Span<Meld> sortedMelds = stackalloc Meld[MaxMeldCount];
-        sortedMelds = sortedMelds[..melds.Length];
+    private static Optional<Hand> CreateFromBuffers(Span<Tile> concealed, Span<Meld> melds, int drawnTileIndex)
+    {
+        Tile? drawn = drawnTileIndex < 0 ? null : concealed[drawnTileIndex];
+        concealed.Sort();
 
         // Face codes are 0..63 (four suits with 16 slots each).
         Span<byte> faceCounts = stackalloc byte[64];
@@ -129,40 +160,44 @@ public readonly struct Hand : IEquatable<Hand>
         faceCounts.Clear();
         redCounts.Clear();
 
-        foreach (Tile tile in sortedTiles)
-            ValidateAndCount(tile, faceCounts, redCounts);
-
-        for (int i = 0; i < melds.Length; i++)
+        foreach (Tile tile in concealed)
         {
-            Meld meld = melds[i];
-            if (!meld.IsValid)
-                throw new ArgumentException("Invalid meld.", nameof(melds));
-
-            for (int j = 0; j < meld.TileCount; j++)
-                ValidateAndCount(meld[j], faceCounts, redCounts);
-
-            sortedMelds[i] = meld;
+            if (ValidateAndCount(tile, faceCounts, redCounts) is { } error)
+                return Optional<Hand>.Failed(error);
         }
-        sortedMelds.Sort();
+
+        foreach (Meld meld in melds)
+        {
+            if (!meld.IsValid)
+                return Optional<Hand>.Failed(new ArgumentException("Invalid meld.", nameof(melds)));
+            for (int j = 0; j < meld.TileCount; j++)
+            {
+                if (ValidateAndCount(meld[j], faceCounts, redCounts) is { } error)
+                    return Optional<Hand>.Failed(error);
+            }
+        }
+        melds.Sort();
 
         UInt128 data = (UInt128)0;
-        for (int i = 0; i < sortedTiles.Length; i++)
-            data |= (UInt128)sortedTiles[i].EncodedData << (i * 8);
+        for (int i = 0; i < concealed.Length; i++)
+            data |= (UInt128)concealed[i].EncodedData << (i * 8);
 
-        for (int i = 0; i < sortedMelds.Length; i++)
-            data |= (UInt128)sortedMelds[i].EncodedData << (PayloadBits - (i + 1) * MeldBits);
+        for (int i = 0; i < melds.Length; i++)
+            data |= (UInt128)melds[i].EncodedData << (PayloadBits - (i + 1) * MeldBits);
 
         // Identical Tile values have no individual physical identity.
         // Use the first equal tile as the canonical drawn-tile index.
-        int drawnCode = drawn.HasValue ? sortedTiles.IndexOf(drawn.Value) + 1 : 0;
+        int drawnCode = drawn.HasValue ? concealed.IndexOf(drawn.Value) + 1 : 0;
 
         data |= (UInt128)concealed.Length << CountShift;
         data |= (UInt128)melds.Length << MeldCountShift;
         data |= (UInt128)drawnCode << DrawnShift;
 
-        return new Hand(data);
+        return Optional<Hand>.Successful(new Hand(data));
     }
 
+    /// <summary>Marks the specified concealed tile as drawn, using the first equal tile in sorted order. Pass <c>-1</c> to clear the marker.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is below <c>-1</c> or at least the concealed tile count.</exception>
     public Hand WithDrawnTileIndex(int index)
     {
         CheckDrawnIndex(index, ConcealedCount);
@@ -177,6 +212,8 @@ public readonly struct Hand : IEquatable<Hand>
         return new Hand((_data & ~mask) | ((UInt128)(index + 1) << DrawnShift));
     }
 
+    /// <summary>Inserts a tile among the sorted concealed tiles and preserves any existing drawn-tile marker.</summary>
+    /// <exception cref="ArgumentException">The tile is invalid or adding it would exceed a hand size or tile availability limit.</exception>
     public Hand Add(Tile tile)
     {
         CheckCapacity(ConcealedCount + 1, MeldCount);
@@ -208,6 +245,8 @@ public readonly struct Hand : IEquatable<Hand>
         return WithConcealedPayload(payload, ConcealedCount + 1, drawn);
     }
 
+    /// <summary>Removes the concealed tile at the given index. Removing the marked tile also clears the draw marker.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the concealed tile range.</exception>
     public Hand RemoveAt(int index)
     {
         CheckIndex(index, ConcealedCount);
@@ -225,6 +264,9 @@ public readonly struct Hand : IEquatable<Hand>
         return WithConcealedPayload(lower | (upper >> 8), ConcealedCount - 1, drawn);
     }
 
+    /// <summary>Replaces a concealed tile and restores sort order. If the original tile was marked as drawn, the replacement receives the marker.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the concealed tile range.</exception>
+    /// <exception cref="ArgumentException">The replacement tile is invalid or would exceed a tile availability limit.</exception>
     public Hand ReplaceAt(int index, Tile tile)
     {
         CheckIndex(index, ConcealedCount);
@@ -251,6 +293,8 @@ public readonly struct Hand : IEquatable<Hand>
                       | ((UInt128)(drawn + 1) << DrawnShift));
     }
 
+    /// <summary>Replaces all declared melds and validates the new melds together with the concealed tiles.</summary>
+    /// <exception cref="ArgumentException">A meld is invalid or the resulting hand exceeds a size or tile availability limit.</exception>
     public Hand WithMelds(ReadOnlySpan<Meld> melds)
     {
         Span<Tile> tiles = stackalloc Tile[MaxEffectiveCount];
@@ -258,6 +302,8 @@ public readonly struct Hand : IEquatable<Hand>
         return Create(tiles[..ConcealedCount], melds, DrawnTileIndex);
     }
 
+    /// <summary>Adds a meld to the declared melds. To take tiles from the hand for a call or an added kan, use <see cref="ApplyMeld"/> or <see cref="UpgradePon"/>.</summary>
+    /// <exception cref="ArgumentException">The meld is invalid or adding it would exceed a size or tile availability limit.</exception>
     public Hand AddMeld(Meld meld)
     {
         CheckCapacity(ConcealedCount, MeldCount + 1);
@@ -267,6 +313,8 @@ public readonly struct Hand : IEquatable<Hand>
         return WithMelds(melds[..(MeldCount + 1)]);
     }
 
+    /// <summary>Removes the declared meld at the given index.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the declared meld range.</exception>
     public Hand RemoveMeldAt(int index)
     {
         CheckIndex(index, MeldCount);
@@ -276,6 +324,9 @@ public readonly struct Hand : IEquatable<Hand>
         return WithMelds(melds[..(MeldCount - 1)]);
     }
 
+    /// <summary>Replaces the declared meld at the given index and restores meld sort order.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the declared meld range.</exception>
+    /// <exception cref="ArgumentException">The replacement meld is invalid or would exceed a tile availability limit.</exception>
     public Hand ReplaceMeldAt(int index, Meld meld)
     {
         CheckIndex(index, MeldCount);
@@ -285,6 +336,9 @@ public readonly struct Hand : IEquatable<Hand>
         return WithMelds(melds[..MeldCount]);
     }
 
+    /// <summary>Draws a tile and marks it as the current draw.</summary>
+    /// <exception cref="InvalidOperationException">The hand has an effective tile count other than 13 or already has a marked drawn tile.</exception>
+    /// <exception cref="ArgumentException">The drawn tile is invalid or would exceed a tile availability limit.</exception>
     public Hand Draw(Tile tile)
     {
         RequireEffectiveCount(13);
@@ -295,18 +349,27 @@ public readonly struct Hand : IEquatable<Hand>
         return next.WithDrawnTileIndex(next.IndexOf(tile));
     }
 
+    /// <summary>Discards the concealed tile at the given index from a hand of 14 effective tiles and clears the draw marker.</summary>
+    /// <exception cref="InvalidOperationException">The hand has an effective tile count other than 14.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the concealed tile range.</exception>
     public Hand DiscardAt(int index)
     {
         RequireEffectiveCount(14);
         return RemoveAt(index).WithDrawnTileIndex(-1);
     }
 
+    /// <summary>Applies a chi, pon, open kan, or concealed kan, removing the caller's contribution from the concealed tiles and clearing the draw marker.</summary>
+    /// <remarks>An open call requires 13 effective tiles, no draw marker, and a known called tile. A concealed kan requires 14 effective tiles. Use <see cref="UpgradePon"/> for an added kan.</remarks>
+    /// <exception cref="ArgumentException">The meld is invalid, is an added kan, lacks the called tile for an open call, or would exceed a tile availability limit.</exception>
+    /// <exception cref="InvalidOperationException">The tile count or draw marker prevents the action, four melds are already declared, or the hand lacks a required concealed tile.</exception>
     public Hand ApplyMeld(Meld meld)
     {
         if (!meld.IsValid)
             throw new ArgumentException("Invalid meld.", nameof(meld));
         if (meld.Type is MeldType.Kakan)
             throw new ArgumentException("Use UpgradePon for an added kan.", nameof(meld));
+        if (meld.IsOpen && !meld.HasCalledTile)
+            throw new ArgumentException("Applying an open meld requires its called tile.", nameof(meld));
 
         RequireEffectiveCount(meld.Type == MeldType.Ankan ? 14 : 13);
         if (meld.Type != MeldType.Ankan && HasDrawnTile)
@@ -331,6 +394,10 @@ public readonly struct Hand : IEquatable<Hand>
         return Create(tiles[..count], melds[..(MeldCount + 1)]);
     }
 
+    /// <summary>Upgrades the specified pon to an added kan using a concealed tile and clears the draw marker.</summary>
+    /// <exception cref="InvalidOperationException">The effective tile count differs from 14 or the required tile is missing from the concealed tiles.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="meldIndex"/> is outside the declared meld range.</exception>
+    /// <exception cref="ArgumentException">The specified meld and added tile cannot form an added kan.</exception>
     public Hand UpgradePon(int meldIndex, Tile addedTile)
     {
         RequireEffectiveCount(14);
@@ -348,7 +415,7 @@ public readonly struct Hand : IEquatable<Hand>
         return Create(tiles[..count], melds[..MeldCount]);
     }
 
-    /// <summary>Returns the first matching concealed tile index, or -1 if absent.</summary>
+    /// <summary>Returns the first zero-based index of an exact concealed tile match, distinguishing red fives, or <c>-1</c> if absent.</summary>
     public int IndexOf(Tile tile)
     {
         // At most 14 elements; early-out on sorted data.
@@ -363,11 +430,13 @@ public readonly struct Hand : IEquatable<Hand>
         return -1;
     }
 
+    /// <summary>Tests whether any concealed tile exactly matches the given tile.</summary>
     public bool ContainsConcealed(Tile tile) => IndexOf(tile) >= 0;
 
-    /// <summary>Checks for an exact tile match among concealed tiles and declared melds.</summary>
+    /// <summary>Tests whether any concealed tile or tile in a declared meld exactly matches the given tile.</summary>
     public bool Contains(Tile tile) => CountOf(tile) > 0;
 
+    /// <summary>Counts matching concealed and meld tiles. If <paramref name="ignoreRedDora"/> is <see langword="true"/>, regular and red fives of the same suit count together.</summary>
     public int CountOf(Tile tile, bool ignoreRedDora = false)
     {
         CountFaceAndRed(tile, out int total, out int reds);
@@ -425,11 +494,13 @@ public readonly struct Hand : IEquatable<Hand>
         count--;
     }
 
+    private static bool FitsCapacity(int concealedCount, int meldCount) =>
+        meldCount <= MaxMeldCount && concealedCount <= MaxEffectiveCount - 3 * meldCount;
+
     private static void CheckCapacity(int concealedCount, int meldCount)
     {
-        if (meldCount > MaxMeldCount ||
-            concealedCount > MaxEffectiveCount - 3 * meldCount)
-            throw new ArgumentException("Hand exceeds fourteen effective slots or four melds.");
+        if (!FitsCapacity(concealedCount, meldCount))
+            throw new ArgumentException(CapacityError);
     }
 
     private static void CheckIndex(int index, int count)
@@ -450,43 +521,50 @@ public readonly struct Hand : IEquatable<Hand>
             throw new InvalidOperationException($"Expected {count} effective tiles.");
     }
 
-    private static void ValidateAndCount(
+    private static ArgumentException? ValidateAndCount(
         Tile tile, Span<byte> faceCounts, Span<byte> redCounts)
     {
         if (!Tile.IsTileValid(tile.Type, tile.Value, tile.IsRedDora))
-            throw new ArgumentException("Invalid tile.");
+            return new ArgumentException("Invalid tile.");
 
         int raw = tile.EncodedData;
 
         // Ignore the red bit for the four-per-face limit.
         if (++faceCounts[raw >> 1] > 4)
-            throw new ArgumentException("More than four copies of one tile face.");
+            return new ArgumentException("More than four copies of one tile face.");
 
         // Matches the one-red-per-suit policy in the Meld.
         if (tile.IsRedDora && ++redCounts[raw >> 5] > 1)
-            throw new ArgumentException("More than one red five in the same suit.");
+            return new ArgumentException("More than one red five in the same suit.");
+
+        return null;
     }
 
+    /// <summary>Tests whether two hands have identical concealed tiles, declared melds, and drawn-tile markers.</summary>
     public bool Equals(Hand other)
     {
         return _data == other._data;
     }
 
+    /// <summary>Tests whether <paramref name="obj"/> is a <see cref="Hand"/> equal to this hand.</summary>
     public override bool Equals(object? obj)
     {
         return obj is Hand other && Equals(other);
     }
 
+    /// <summary>Returns a hash code for the concealed tiles, declared melds, and drawn-tile marker.</summary>
     public override int GetHashCode()
     {
         return _data.GetHashCode();
     }
 
+    /// <inheritdoc cref="Equals(Hand)"/>
     public static bool operator ==(Hand left, Hand right)
     {
         return left.Equals(right);
     }
 
+    /// <summary>Tests whether two hands differ in their concealed tiles, declared melds, or drawn-tile markers.</summary>
     public static bool operator !=(Hand left, Hand right)
     {
         return !left.Equals(right);
