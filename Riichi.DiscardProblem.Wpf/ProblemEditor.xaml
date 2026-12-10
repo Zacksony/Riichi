@@ -1,0 +1,69 @@
+<Window x:Class="Riichi.DiscardProblem.Wpf.ProblemEditor" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Riichi.DiscardProblem.Wpf"
+        Title="录入题目" Width="760" Height="645" MinWidth="560" MinHeight="420"
+        Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        FocusManager.FocusedElement="{Binding ElementName=HandInput}">
+    <Grid Margin="18,12,18,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="牌姿预览" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+            <Grid MinHeight="118">
+                <Border x:Name="EmptyPreview" Background="{StaticResource Felt}" BorderBrush="{StaticResource FeltLine}"
+                        BorderThickness="1" CornerRadius="9" Padding="16">
+                    <TextBlock x:Name="PreviewHint" Foreground="{StaticResource FeltText}" VerticalAlignment="Center"
+                               HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                </Border>
+                <local:HandBoard x:Name="Preview" Visibility="Collapsed"/>
+            </Grid>
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Margin="0,10,0,8">
+            <DockPanel Margin="0,0,0,4">
+                <Button DockPanel.Dock="Right" Content="填入示例" Padding="10,1" MinHeight="24" Click="Example_Click"/>
+                <TextBlock Text="手牌记法" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBox x:Name="HandInput" FontFamily="Consolas" FontSize="18" TextChanged="Input_Changed"
+                     AutomationProperties.Name="手牌记法"/>
+            <TextBlock x:Name="Feedback" Foreground="{StaticResource Alert}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="2" x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,2,4,0">
+                <TextBlock Text="局况" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                <UniformGrid Columns="5" Margin="0,0,0,10">
+                    <StackPanel Margin="0,0,8,0"><TextBlock Text="场风" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="RoundWind" AutomationProperties.Name="场风" SelectionChanged="Input_Changed"/></StackPanel>
+                    <StackPanel Margin="0,0,8,0"><TextBlock Text="局数" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="RoundNumber" AutomationProperties.Name="局数" SelectionChanged="Input_Changed"/></StackPanel>
+                    <StackPanel Margin="0,0,8,0"><TextBlock Text="自风" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="SeatWind" AutomationProperties.Name="自风" SelectionChanged="Input_Changed"/></StackPanel>
+                    <StackPanel Margin="0,0,8,0"><TextBlock Text="巡目" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="Turn" Text="1" AutomationProperties.Name="巡目" TextChanged="Input_Changed"/></StackPanel>
+                    <StackPanel><TextBlock Text="本场数" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="Honba" Text="0" AutomationProperties.Name="本场数" TextChanged="Input_Changed"/></StackPanel>
+                </UniformGrid>
+                <TextBlock Text="宝牌指示牌（选填，按翻开顺序）" Style="{StaticResource FieldLabel}"/>
+                <TextBox x:Name="DoraInput" FontFamily="Consolas" AutomationProperties.Name="宝牌指示牌" TextChanged="Input_Changed"/>
+                <Expander Header="手牌记法帮助" Margin="0,9,0,0" FontSize="13" Foreground="{StaticResource Muted}">
+                    <TextBlock Margin="10,5,8,8" TextWrapping="Wrap">
+                        m 万、p 筒、s 索、z 字。0 表示赤五，用 ; 标记摸牌。<LineBreak/>
+                        吃 [345m]　碰 [550p]　暗杠 [1111z]　大明杠 [5555s-]<LineBreak/>
+                        加杠 [5555p=]。写作 [555p=0p] 时，加上的牌是赤五筒。
+                    </TextBlock>
+                </Expander>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,9,0,0">
+            <Button Content="取消" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="AddButton" Content="加入题库" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Add_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

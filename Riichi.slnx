@@ -2,6 +2,8 @@
   <Project Path="Riichi.Binary/Riichi.Binary.csproj" Id="8b4ff5b2-2496-418d-b0ec-292534193e80" />
   <Project Path="Riichi.Common/Riichi.Common.csproj" />
   <Project Path="Riichi.Core/Riichi.Core.csproj" />
+  <Project Path="Riichi.DiscardProblem.Wpf.Tests/Riichi.DiscardProblem.Wpf.Tests.csproj" />
+  <Project Path="Riichi.DiscardProblem.Wpf/Riichi.DiscardProblem.Wpf.csproj" Id="2d9394b5-843f-4475-bf4a-f209e166cf5a" />
   <Project Path="Riichi.DiscardProblem/Riichi.DiscardProblem.csproj" Id="c8eabcd5-4d68-4885-98c6-005306c6dead" />
   <Project Path="Riichi.Tests/Riichi.Tests.csproj" />
 </Solution>

@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Riichi.DiscardProblem\Riichi.DiscardProblem.csproj" />
+    <InternalsVisibleTo Include="Riichi.DiscardProblem.Wpf.Tests" />
+    <Resource Include="Assets\Tiles\*.png" />
+  </ItemGroup>
+
+</Project>
