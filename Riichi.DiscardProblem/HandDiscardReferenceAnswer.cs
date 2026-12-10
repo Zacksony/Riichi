@@ -10,40 +10,23 @@ namespace Riichi.DiscardProblem;
 /// <param name="RanksByTile">The rank assigned to each distinct discard tile.</param>
 /// <param name="DetailedExplanation">The text explaining the discard ranks.</param>
 /// <remarks>The binary format stores tile/rank pairs followed by UTF-8 text. Each section starts with its byte length as a little-endian Int32.</remarks>
-public record class HandDiscardAnswer(
-    IReadOnlyDictionary<Tile, Rank> RanksByTile,
+public record class HandDiscardReferenceAnswer(
+    IReadOnlyDictionary<Tile, DiscardRank> RanksByTile,
     string DetailedExplanation)
-    : IBinarySerializable<HandDiscardAnswer>
+    : IBinarySerializable<HandDiscardReferenceAnswer>
 {
     private const int MaxRankCount = 3 * (9 + 1) + 7; // Nine ranks and a red five per numbered suit, plus seven honors.
     private static int RankEntrySize => Tile.BinarySize + sizeof(byte);
     private static readonly UTF8Encoding TextEncoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    /// <inheritdoc cref="IBinarySerializable{HandDiscardAnswer}.Serialize"/>
+    /// <inheritdoc cref="IBinarySerializable{HandDiscardReferenceAnswer}.Serialize"/>
     /// <exception cref="ArgumentNullException">The answer, rank map, or explanation is null.</exception>
     /// <exception cref="ArgumentException">The destination is too short, a tile or rank is invalid, or the explanation contains an unpaired surrogate.</exception>
-    public static int Serialize(HandDiscardAnswer value, Span<byte> destination)
+    public static int Serialize(HandDiscardReferenceAnswer value, Span<byte> destination)
     {
         ArgumentNullException.ThrowIfNull(value);
-        ArgumentNullException.ThrowIfNull(value.RanksByTile);
-        ArgumentNullException.ThrowIfNull(value.DetailedExplanation);
-
         Span<byte> entries = stackalloc byte[MaxRankCount * RankEntrySize];
-        int ranksLength = 0;
-        foreach (var (tile, rank) in value.RanksByTile)
-        {
-            if (!Tile.IsTileValid(tile.Type, tile.Value, tile.IsRedDora) || !Enum.IsDefined(rank))
-                throw new ArgumentException("The answer contains an invalid tile or rank.", nameof(value));
-            if (ranksLength == entries.Length)
-                throw new ArgumentException("The rank map exceeds the number of distinct tiles.", nameof(value));
-
-            Tile.Serialize(in tile, entries[ranksLength..]);
-            entries[ranksLength + Tile.BinarySize] = (byte)rank;
-            ranksLength += RankEntrySize;
-        }
-
-        int textLength = TextEncoding.GetByteCount(value.DetailedExplanation);
-        long totalLength = 2L * sizeof(int) + ranksLength + textLength;
+        long totalLength = value.PreparePayload(entries, out int ranksLength, out int textLength);
         if (destination.Length < totalLength)
             throw new ArgumentException($"Destination too small ({destination.Length} < {totalLength}).", nameof(destination));
 
@@ -55,8 +38,8 @@ public record class HandDiscardAnswer(
         return (int)totalLength;
     }
 
-    /// <inheritdoc cref="IBinarySerializable{HandDiscardAnswer}.Deserialize"/>
-    public static HandDiscardAnswer Deserialize(ReadOnlySpan<byte> source, int length)
+    /// <inheritdoc cref="IBinarySerializable{HandDiscardReferenceAnswer}.Deserialize"/>
+    public static HandDiscardReferenceAnswer Deserialize(ReadOnlySpan<byte> source, int length)
     {
         if (length < 0 || length > source.Length)
             throw new ArgumentOutOfRangeException(nameof(length));
@@ -76,11 +59,11 @@ public record class HandDiscardAnswer(
         if (textLength != text.Length)
             throw new FormatException("The explanation byte length does not match the payload.");
 
-        var ranks = new Dictionary<Tile, Rank>(ranksLength / RankEntrySize);
+        var ranks = new Dictionary<Tile, DiscardRank>(ranksLength / RankEntrySize);
         for (int offset = 0; offset < entries.Length; offset += RankEntrySize)
         {
             Tile tile = Tile.Deserialize(entries[offset..]);
-            Rank rank = (Rank)entries[offset + Tile.BinarySize];
+            DiscardRank rank = (DiscardRank)entries[offset + Tile.BinarySize];
             if (!Enum.IsDefined(rank))
                 throw new FormatException($"Invalid discard rank {(byte)rank}.");
             if (!ranks.TryAdd(tile, rank))
@@ -89,6 +72,37 @@ public record class HandDiscardAnswer(
 
         if (!Utf8.IsValid(text))
             throw new FormatException("The explanation contains invalid UTF-8.");
-        return new HandDiscardAnswer(ranks, TextEncoding.GetString(text));
+        return new HandDiscardReferenceAnswer(ranks.AsReadOnly(), TextEncoding.GetString(text));
+    }
+
+    internal HandDiscardReferenceAnswer CreateSnapshot(out int binarySize)
+    {
+        ArgumentNullException.ThrowIfNull(RanksByTile);
+        var ranks = new Dictionary<Tile, DiscardRank>(RanksByTile).AsReadOnly();
+        var snapshot = new HandDiscardReferenceAnswer(ranks, DetailedExplanation);
+        Span<byte> entries = stackalloc byte[MaxRankCount * RankEntrySize];
+        binarySize = checked((int)snapshot.PreparePayload(entries, out _, out _));
+        return snapshot;
+    }
+
+    private long PreparePayload(Span<byte> entries, out int ranksLength, out int textLength)
+    {
+        ArgumentNullException.ThrowIfNull(RanksByTile);
+        ArgumentNullException.ThrowIfNull(DetailedExplanation);
+        ranksLength = 0;
+        foreach (var (tile, rank) in RanksByTile)
+        {
+            if (!Tile.IsTileValid(tile.Type, tile.Value, tile.IsRedDora) || !Enum.IsDefined(rank))
+                throw new ArgumentException("The answer contains an invalid tile or rank.", nameof(RanksByTile));
+            if (ranksLength == entries.Length)
+                throw new ArgumentException("The rank map exceeds the number of distinct tiles.", nameof(RanksByTile));
+
+            Tile.Serialize(in tile, entries[ranksLength..]);
+            entries[ranksLength + Tile.BinarySize] = (byte)rank;
+            ranksLength += RankEntrySize;
+        }
+
+        textLength = TextEncoding.GetByteCount(DetailedExplanation);
+        return 2L * sizeof(int) + ranksLength + textLength;
     }
 }
