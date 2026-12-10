@@ -34,14 +34,20 @@ internal partial class ProblemEditor : Window
         var (draft, error) = Notation.ReadDraft(HandInput.Text, (Wind)RoundWind.SelectedIndex, (Wind)SeatWind.SelectedIndex,
             RoundNumber.SelectedIndex + 1, Turn.Text, Honba.Text, DoraInput.Text);
         Draft = draft;
-        Preview.Visibility = draft.Hand.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
-        EmptyPreview.Visibility = draft.Hand.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        if (!draft.Hand.IsEmpty)
-            Preview.Display(draft);
+        bool empty = string.IsNullOrWhiteSpace(HandInput.Text);
+        if (empty || !draft.Hand.IsEmpty)
+        {
+            Preview.Display(empty ? default : draft);
+            Preview.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            EmptyPreview.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (Preview.Visibility == Visibility.Visible)
+        {
+            error += " 当前显示上一次可解析的牌姿。";
+        }
         if (error.Length == 0 && _document.Notebook.TryGetMetaData(draft, out _))
             error = "题库中已有相同手牌与局况。";
         AddButton.IsEnabled = error.Length == 0;
-        bool empty = string.IsNullOrWhiteSpace(HandInput.Text);
         PreviewHint.Text = empty ? $"输入手牌即可预览，例如 {Notation.ExampleHand}" : "等待完整的手牌记法";
         Feedback.Text = empty ? "" : error;
         Feedback.Visibility = Feedback.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

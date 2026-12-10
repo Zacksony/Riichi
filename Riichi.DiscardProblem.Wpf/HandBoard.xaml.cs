@@ -13,6 +13,14 @@ internal partial class HandBoard : UserControl
 
     public HandBoard() => InitializeComponent();
 
+    private void UpdateTileScale(object sender, SizeChangedEventArgs e)
+    {
+        var transform = ConcealedTiles.TransformToAncestor(ConcealedStrip);
+        double scale = transform.TransformBounds(new Rect(0, 0, 1, 1)).Width;
+        if (scale > 0)
+            ConcealedTiles.SetValue(TileFace.ViewScaleProperty, scale);
+    }
+
     internal void Display(HandDiscardProblem problem, bool interactive = false)
     {
         _choices.Clear();
@@ -31,7 +39,7 @@ internal partial class HandBoard : UserControl
         }
         if (hand.DrawnTile is { } drawn)
         {
-            var draw = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(7, 0, 0, 0) };
+            var draw = new StackPanel { Orientation = Orientation.Horizontal };
             draw.Children.Add(Label("摸"));
             draw.Children.Add(Concealed(drawn, interactive));
             ConcealedTiles.Children.Add(draw);
@@ -45,12 +53,12 @@ internal partial class HandBoard : UserControl
                 MeldType.Daiminkan => "大明杠", MeldType.Kakan => "加杠", _ => ""
             };
             var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(8, 2, 0, 2), ToolTip = meld.ToString() };
+                Margin = new Thickness(0, 2, 0, 2), ToolTip = meld.ToString() };
             group.Children.Add(Label(type));
             for (int j = 0; j < meld.TileCount; j++)
             {
                 if (j != meld.AddedTileIndex)
-                    group.Children.Add(new TileFace(meld[j], 27) { Margin = new Thickness(0, 0, 2, 0) });
+                    group.Children.Add(new TileFace(meld[j], 27));
             }
             if (meld.HasAddedTile)
             {
@@ -63,7 +71,7 @@ internal partial class HandBoard : UserControl
         if (state.DoraIndicatorCount == 0)
             DoraTiles.Children.Add(Label("未记录"));
         for (int i = 0; i < state.DoraIndicatorCount; i++)
-            DoraTiles.Children.Add(new TileFace(state.GetDoraIndicator(i), 22) { Margin = new Thickness(0, 0, 3, 0) });
+            DoraTiles.Children.Add(new TileFace(state.GetDoraIndicator(i), 22));
     }
 
     private TextBlock Label(string text) => new()
@@ -77,12 +85,12 @@ internal partial class HandBoard : UserControl
         var face = new TileFace(tile);
         if (!interactive)
         {
-            face.Margin = new Thickness(0, 2, 3, 2);
+            face.Margin = new Thickness(0, 2, 0, 2);
             return face;
         }
         var button = new Button
         {
-            Content = face, Padding = new Thickness(1), BorderThickness = new Thickness(2),
+            Content = face, Padding = new Thickness(0, 1, 0, 1), BorderThickness = new Thickness(0, 2, 0, 2),
             Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, ToolTip = face.ToolTip
         };
         AutomationProperties.SetName(button, $"切{Notation.TileName(tile)}（{tile}）");

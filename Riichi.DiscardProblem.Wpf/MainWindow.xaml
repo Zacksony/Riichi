@@ -30,7 +30,7 @@
                             VerticalAlignment="Center" Padding="14,5"/>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,34,0">
-                    <Image Source="Assets/Tiles/1s.png" Width="27" Height="36" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <local:TileFace Source="Assets/Tiles/1s.png" Width="27" Height="36"/>
                     <TextBlock Text="何切错题本" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}"
                                VerticalAlignment="Center" Margin="10,0,0,0"/>
                 </StackPanel>

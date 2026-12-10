@@ -11,8 +11,9 @@
             </DockPanel>
             <Border Height="1" Background="{StaticResource FeltLine}" Margin="0,5"/>
             <WrapPanel x:Name="HandGroups">
-                <Viewbox x:Name="ConcealedStrip" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Bottom">
-                    <StackPanel x:Name="ConcealedTiles" Orientation="Horizontal"/>
+                <Viewbox x:Name="ConcealedStrip" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Bottom"
+                         SizeChanged="UpdateTileScale">
+                    <StackPanel x:Name="ConcealedTiles" Orientation="Horizontal" SizeChanged="UpdateTileScale"/>
                 </Viewbox>
             </WrapPanel>
         </StackPanel>
