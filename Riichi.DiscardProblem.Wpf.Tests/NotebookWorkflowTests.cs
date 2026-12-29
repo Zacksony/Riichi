@@ -99,6 +99,96 @@ internal sealed class NotebookWorkflowTests
     }
 
     [Test]
+    public void EditingTheHandPreservesCallDetailsOfMatchingMelds()
+    {
+        var called = Meld.CreateChi(TileOf("3s"), TileOf("4s"), TileOf("5s"), TileOf("4s"), MeldSource.Kamicha);
+        var original = Hand.Parse("123456m789p2z[345s];2z").WithMelds([called]);
+        var (updated, error) = Notation.ReadDraft("123456m789p3z[345s];2z", Wind.East, Wind.North, 4, "5", "2", "", original);
+        Assert.That(error, Is.Empty);
+        Assert.That(updated.Hand.GetMeld(0), Is.EqualTo(called));
+        Assert.That(updated.Hand.DrawnTile, Is.EqualTo(TileOf("2z")));
+    }
+
+    [Test]
+    public void EditingAPendingProblemRefreshesItsKeyAndGrading()
+    {
+        var doc = new NotebookDocument();
+        var original = Notation.Example;
+        var updated = new HandDiscardProblem(GlobalGameState.Create([], Wind.West, Wind.East, 3, 7), original.Hand);
+        doc.TryAdd(original, Answer(("0m", DiscardRank.S)));
+        var session = new PracticeSession(doc, false);
+        Assert.That(doc.TryUpdate(original, updated, Answer(("5m", DiscardRank.S))), Is.True);
+        session.RefreshPending(doc.Entries(), original, updated);
+        Assert.That(session.Current!.Problem, Is.EqualTo(updated));
+        Assert.That(session.Submit(TileOf("5m")), Is.True);
+        Assert.That(session.CorrectCount, Is.EqualTo(1));
+        Assert.That(doc.Entries().Single().Metadata.AttemptCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void RemembersOnlySuccessfulOpensAndSavesAcrossRestarts()
+    {
+        var directory = Directory.CreateTempSubdirectory("riichi-notebook-history-");
+        string settings = Path.Combine(directory.FullName, "riichi-notebook", "last-notebook.txt");
+        string first = Path.Combine(directory.FullName, "南场 练习.bin");
+        string copy = Path.Combine(directory.CreateSubdirectory("另存").FullName, "副本.bin");
+        try
+        {
+            var files = new NotebookFiles(directory.FullName);
+            var document = files.Restore();
+            Assert.That(document.FilePath, Is.Null);
+            document.TryAdd(Notation.Example);
+            files.Save(document, first);
+            Assert.That(File.ReadAllText(settings), Is.EqualTo(first));
+            files.Save(document, copy);
+            var restarted = new NotebookFiles(directory.FullName);
+            Assert.That(restarted.Restore().FilePath, Is.EqualTo(copy));
+            Assert.That(restarted.InitialDirectory, Is.EqualTo(Path.GetDirectoryName(copy)));
+
+            var opened = restarted.Open(first);
+            Assert.That(restarted.InitialDirectory, Is.EqualTo(directory.FullName));
+            File.WriteAllBytes(copy, [1, 2]);
+            Assert.Throws<FormatException>(() => restarted.Open(copy));
+            Assert.Throws<DirectoryNotFoundException>(() => restarted.Save(opened, Path.Combine(copy, "fail.bin")));
+            var restored = new NotebookFiles(directory.FullName).Restore();
+            Assert.That(restored.FilePath, Is.EqualTo(first));
+            Assert.That(restored.Entries().Single().Problem, Is.EqualTo(Notation.Example));
+            Assert.That(restored.IsDirty, Is.False);
+
+            File.WriteAllBytes(first, [1, 2]);
+            Assert.That(new NotebookFiles(directory.FullName).Restore().FilePath, Is.Null);
+            Assert.That(File.ReadAllBytes(first), Is.EqualTo(new byte[] { 1, 2 }));
+            File.WriteAllText(settings, "invalid\0path");
+            Assert.That(new NotebookFiles(directory.FullName).Restore().FilePath, Is.Null);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public void UnwritablePreferencesDoNotBlockNotebookUse()
+    {
+        var directory = Directory.CreateTempSubdirectory("riichi-notebook-history-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "riichi-notebook"), "occupied");
+            var files = new NotebookFiles(directory.FullName);
+            var document = files.Restore();
+            document.TryAdd(Notation.Example);
+            string path = Path.Combine(directory.FullName, "题库.bin");
+            files.Save(document, path);
+            Assert.That(document.IsDirty, Is.False);
+            Assert.That(files.Open(path).Entries().Single().Problem, Is.EqualTo(Notation.Example));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public void BinRoundTripsWithTheModelAndFailedOverwritePreservesTheOriginal()
     {
         var directory = Directory.CreateTempSubdirectory("riichi-notebook-");

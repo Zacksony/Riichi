@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Riichi.Core;
 
@@ -8,7 +9,7 @@ namespace Riichi.DiscardProblem.Wpf;
 
 internal partial class HandBoard : UserControl
 {
-    private readonly List<(Tile Tile, Button Button)> _choices = [];
+    private readonly string _discardGroup = Guid.NewGuid().ToString();
     internal event Action<Tile>? TileChosen;
 
     public HandBoard() => InitializeComponent();
@@ -23,7 +24,6 @@ internal partial class HandBoard : UserControl
 
     internal void Display(HandDiscardProblem problem, bool interactive = false)
     {
-        _choices.Clear();
         ConcealedTiles.Children.Clear();
         HandGroups.Children.Clear();
         HandGroups.Children.Add(ConcealedStrip);
@@ -40,7 +40,7 @@ internal partial class HandBoard : UserControl
         if (hand.DrawnTile is { } drawn)
         {
             var draw = new StackPanel { Orientation = Orientation.Horizontal };
-            draw.Children.Add(Label("摸"));
+            draw.Children.Add(Label(" 摸"));
             draw.Children.Add(Concealed(drawn, interactive));
             ConcealedTiles.Children.Add(draw);
         }
@@ -49,8 +49,8 @@ internal partial class HandBoard : UserControl
             var meld = hand.GetMeld(i);
             string type = meld.Type switch
             {
-                MeldType.Chi => "吃", MeldType.Pon => "碰", MeldType.Ankan => "暗杠",
-                MeldType.Daiminkan => "大明杠", MeldType.Kakan => "加杠", _ => ""
+                MeldType.Chi => " 吃", MeldType.Pon => " 碰", MeldType.Ankan => " 暗杠",
+                MeldType.Daiminkan => " 大明杠", MeldType.Kakan => " 加杠", _ => ""
             };
             var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 2, 0, 2), ToolTip = meld.ToString() };
@@ -88,21 +88,13 @@ internal partial class HandBoard : UserControl
             face.Margin = new Thickness(0, 2, 0, 2);
             return face;
         }
-        var button = new Button
+        var choice = new RadioButton
         {
-            Content = face, Padding = new Thickness(0, 1, 0, 1), BorderThickness = new Thickness(0, 2, 0, 2),
-            Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, ToolTip = face.ToolTip
+            GroupName = _discardGroup, Content = face, ToolTip = face.ToolTip, Cursor = Cursors.Hand, MinWidth = 0,
+            Template = (ControlTemplate)FindResource("DiscardChoice")
         };
-        AutomationProperties.SetName(button, $"切{Notation.TileName(tile)}（{tile}）");
-        button.Click += (_, _) => TileChosen?.Invoke(tile);
-        _choices.Add((tile, button));
-        return button;
-    }
-
-    internal void MarkSelection(Tile selected)
-    {
-        var highlight = (Brush)FindResource("Focus");
-        foreach (var (tile, button) in _choices)
-            button.BorderBrush = tile == selected ? highlight : Brushes.Transparent;
+        AutomationProperties.SetName(choice, $"切{Notation.TileName(tile)}（{tile}）");
+        choice.Checked += (_, _) => TileChosen?.Invoke(tile);
+        return choice;
     }
 }

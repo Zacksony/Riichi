@@ -19,12 +19,15 @@ internal sealed class PracticeSession
         _questions = document.Entries().Where(q => q.CanPractice && (!mistakesOnly || q.Metadata.MistakeCount > 0)).Shuffle().ToList();
     }
 
-    internal void RefreshPending(ProblemEntry[] entries)
+    internal void RefreshPending(ProblemEntry[] entries, HandDiscardProblem? original = null, HandDiscardProblem? replacement = null)
     {
         var available = entries.Where(q => q.CanPractice).ToDictionary(q => q.Problem);
         for (int i = Total - 1; i >= AnsweredCount; i--)
         {
-            if (available.TryGetValue(_questions[i].Problem, out var updated))
+            var key = _questions[i].Problem;
+            if (key == original && replacement.HasValue)
+                key = replacement.Value;
+            if (available.TryGetValue(key, out var updated))
                 _questions[i] = updated;
             else
                 _questions.RemoveAt(i);

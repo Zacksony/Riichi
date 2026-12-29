@@ -10,16 +10,21 @@ namespace Riichi.DiscardProblem.Wpf;
 public partial class MainWindow : Window
 {
     private const string BinFilter = "何切错题本 (*.bin)|*.bin";
-    private NotebookDocument _document = new();
+    private readonly NotebookFiles _files;
+    private NotebookDocument _document;
     private bool _libraryNeedsRefresh;
 
-    /// <summary>Opens the library with a new, empty notebook.</summary>
-    public MainWindow()
+    /// <summary>Reopens the last notebook or starts with an empty one.</summary>
+    public MainWindow() : this(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
+
+    internal MainWindow(string localAppData)
     {
+        _files = new NotebookFiles(localAppData);
+        _document = _files.Restore();
         InitializeComponent();
-        Library.NotebookEdited += () =>
+        Library.NotebookEdited += (original, replacement) =>
         {
-            Practice.RefreshLibrary();
+            Practice.RefreshLibrary(original, replacement);
             UpdateFileStatus();
         };
         Practice.AttemptRecorded += () =>
@@ -29,6 +34,8 @@ public partial class MainWindow : Window
         };
         Practice.LibraryRequested += () => LibraryTab.IsChecked = true;
         ShowDocument(_document);
+        if (_files.LastPath is not null && _document.FilePath is null)
+            SaveState.Text = "无法打开上次的错题本，已新建空白错题本";
     }
 
     private void Tab_Changed(object sender, RoutedEventArgs e)
@@ -71,14 +78,15 @@ public partial class MainWindow : Window
 
     private void Open_Executed(object sender, ExecutedRoutedEventArgs e)
     {
-        var picker = new OpenFileDialog { Title = "打开错题本", Filter = BinFilter, DefaultExt = ".bin" };
+        var picker = new OpenFileDialog { Title = "打开错题本", Filter = BinFilter, DefaultExt = ".bin",
+            InitialDirectory = _files.InitialDirectory };
         if (picker.ShowDialog(this) != true || !CanLeaveDocument())
             return;
         try
         {
-            ShowDocument(NotebookDocument.Open(picker.FileName));
+            ShowDocument(_files.Open(picker.FileName));
         }
-        catch (Exception ex) when (IsFileError(ex))
+        catch (Exception ex) when (NotebookFiles.IsFileError(ex))
         {
             string reason = ex is FormatException ? "文件内容不符合错题本格式，或数据不完整。" : ex.Message;
             MessageBox.Show(this, reason, "无法打开错题本", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -95,27 +103,23 @@ public partial class MainWindow : Window
         {
             var picker = new SaveFileDialog { Title = "保存错题本", Filter = BinFilter, DefaultExt = ".bin",
                 FileName = path is null ? "何切错题本.bin" : Path.GetFileName(path), AddExtension = true };
-            if (path is not null)
-                picker.InitialDirectory = Path.GetDirectoryName(path);
+            picker.InitialDirectory = _files.InitialDirectory;
             if (picker.ShowDialog(this) != true)
                 return false;
             path = picker.FileName;
         }
         try
         {
-            _document.Save(path);
+            _files.Save(_document, path);
             UpdateFileStatus();
             return true;
         }
-        catch (Exception ex) when (IsFileError(ex))
+        catch (Exception ex) when (NotebookFiles.IsFileError(ex))
         {
             MessageBox.Show(this, ex.Message, "无法保存错题本", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
     }
-
-    private static bool IsFileError(Exception ex) =>
-        ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or NotSupportedException;
 
     private bool CanLeaveDocument()
     {

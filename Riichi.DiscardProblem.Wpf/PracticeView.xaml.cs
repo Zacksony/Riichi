@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Riichi.Core;
@@ -32,7 +33,7 @@ internal partial class PracticeView : UserControl
         RefreshLibrary();
     }
 
-    internal void RefreshLibrary()
+    internal void RefreshLibrary(HandDiscardProblem? original = null, HandDiscardProblem? replacement = null)
     {
         if (_document is null)
             return;
@@ -44,7 +45,7 @@ internal partial class PracticeView : UserControl
         UpdateScope();
         if (Question.Visibility == Visibility.Visible && _session is not null)
         {
-            _session.RefreshPending(entries);
+            _session.RefreshPending(entries, original, replacement);
             if (_session.Current is null)
                 ShowSummary();
             else if (!_session.Submitted.HasValue)
@@ -88,7 +89,7 @@ internal partial class PracticeView : UserControl
         Board.Display(entry.Problem, interactive: true);
         Prompt.Text = "这一手切哪张？";
         Prompt.Foreground = (Brush)FindResource("Ink");
-        ChoiceText.Text = "点击手牌选择要切的牌，再确认作答。";
+        ChoiceText.SetTileText("点击手牌选择要切的牌，再确认作答。");
         Submit.IsEnabled = false;
     }
 
@@ -97,8 +98,7 @@ internal partial class PracticeView : UserControl
         if (_session?.Current is null || _session.Submitted.HasValue)
             return;
         _selected = tile;
-        Board.MarkSelection(tile);
-        ChoiceText.Text = $"已选  {Notation.TileName(tile)}（{tile}）";
+        ChoiceText.SetTileText($"已选  {tile}");
         Submit.IsEnabled = true;
     }
 
@@ -110,10 +110,13 @@ internal partial class PracticeView : UserControl
         Board.Display(entry.Problem);
         Prompt.Text = correct ? "回答正确" : "回答错误";
         Prompt.Foreground = (Brush)FindResource(correct ? "Green" : "Alert");
-        ChoiceText.Text = $"你的切牌  {tile}     ·     最高评级切牌  {string.Join("、", entry.BestDiscards)}";
-        Ranks.Text = Notation.Ranks(entry.Answer, entry.Problem.Hand);
-        Explanation.Text = entry.Answer!.DetailedExplanation;
-        Explanation.Visibility = Explanation.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ChoiceText.SetTileText($"你的切牌  {tile}");
+        Ranks.Inlines.Clear();
+        string ranks = Ranks.AppendRanks(Notation.RankGroups(entry.Answer, entry.Problem.Hand));
+        AutomationProperties.SetName(Ranks, ranks);
+        string explanation = entry.Answer!.DetailedExplanation;
+        Explanation.SetTileText(explanation);
+        Explanation.Visibility = explanation.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Feedback.Visibility = Next.Visibility = Visibility.Visible;
         Submit.Visibility = Visibility.Collapsed;
         Next.Focus();

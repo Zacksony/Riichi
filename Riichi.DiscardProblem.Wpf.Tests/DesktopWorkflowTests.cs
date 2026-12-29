@@ -3,7 +3,11 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -37,20 +41,25 @@ internal sealed class DesktopWorkflowTests
     public void TileFaceDrawsOneGrayPixelInsideEachEdge(double dpiScale)
     {
         var face = new TileFace(Tile.Parse("5z", null), 36);
-        VisualTreeHelper.SetRootDpi(face, new DpiScale(dpiScale, dpiScale));
+        var artwork = new Image { Source = face.Source, Width = face.Width, Height = face.Height };
+        RenderOptions.SetBitmapScalingMode(artwork, BitmapScalingMode.HighQuality);
         var size = new Size(face.Width, face.Height);
-        face.Measure(size);
-        face.Arrange(new Rect(size));
+        foreach (var image in new[] { artwork, face })
+        {
+            VisualTreeHelper.SetRootDpi(image, new DpiScale(dpiScale, dpiScale));
+            image.Measure(size);
+            image.Arrange(new Rect(size));
+        }
 
         var bitmap = RenderAtDeviceDpi(face);
+        var original = RenderAtDeviceDpi(artwork);
         int width = bitmap.PixelWidth, height = bitmap.PixelHeight;
-        const uint gray = 0xff808080;
         foreach (var (x, y, dx, dy) in new[] {
             (0, height / 2, 1, 0), (width - 1, height / 2, -1, 0),
             (width / 2, 0, 0, 1), (width / 2, height - 1, 0, -1) })
         {
-            Assert.That(PixelAt(bitmap, x, y), Is.EqualTo(gray), $"Edge at ({x}, {y}) on {width} × {height}");
-            Assert.That(PixelAt(bitmap, x + dx, y + dy), Is.Not.EqualTo(gray));
+            AssertBorderShade(PixelAt(bitmap, x, y), PixelAt(original, x, y));
+            Assert.That(PixelAt(bitmap, x + dx, y + dy), Is.EqualTo(PixelAt(original, x + dx, y + dy)));
         }
         Assert.That(PixelAt(bitmap, 0, 0), Is.Zero, "The rounded corner should stay transparent.");
     }
@@ -61,15 +70,19 @@ internal sealed class DesktopWorkflowTests
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources = new ResourceDictionary { Source = new Uri("/Riichi.DiscardProblem.Wpf;component/Theme.xaml", UriKind.Relative) };
         var doc = new NotebookDocument();
-        var window = new MainWindow { ShowActivated = false, ShowInTaskbar = false,
+        var directory = Directory.CreateTempSubdirectory("riichi-notebook-ui-");
+        MainWindow CreateWindow() => new(directory.FullName) { ShowActivated = false, ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.Manual, Left = -16000, Top = -16000 };
-        string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.bin");
+        var window = CreateWindow();
+        string path = Path.Combine(directory.FullName, "练习 题库.bin");
         try
         {
+            Assert.That(window.FileName.Text, Is.EqualTo("未命名错题本"));
             window.ShowDocument(doc);
             window.Show();
             window.PracticeTab.IsChecked = true;
             Assert.That(window.Practice.Start.IsEnabled, Is.False);
+            Assert.That(window.Practice.Finish.Visibility, Is.EqualTo(Visibility.Collapsed));
             window.LibraryTab.IsChecked = true;
             RunDialog<ProblemEditor>(window, () => window.Library.Add(""), editor =>
             {
@@ -78,17 +91,37 @@ internal sealed class DesktopWorkflowTests
                 editor.DoraInput.Clear();
                 editor.HandInput.Text = Notation.ExampleHand;
                 Assert.That(editor.Preview.Visibility, Is.EqualTo(Visibility.Visible));
+                Grade(editor.Answer, "五万").SelectedItem = "A";
+                Grade(editor.Answer, "赤五万").SelectedItem = "B";
+                editor.Answer.Explanation.Text = "保留0m。";
+                editor.HandInput.Text = Notation.ExampleHand[..^1];
+                Assert.That(editor.AddButton.IsEnabled, Is.False);
+                editor.HandInput.Text = "7z";
+                Assert.That(editor.Answer.Choices.Children.Count, Is.EqualTo(1));
+                editor.HandInput.Text = Notation.ExampleHand;
+                Assert.That(Grade(editor.Answer, "五万").SelectedItem, Is.EqualTo("A"));
+                editor.Honba.Text = "2";
+                editor.DoraInput.Text = "6z 1m";
                 Click(editor.AddButton);
             });
             Assert.That(window.Library.ProblemList.Items.Count, Is.EqualTo(1));
             Assert.That(window.SaveState.Text, Is.EqualTo("有未保存的更改"));
+            Assert.That(doc.Entries().Single().BestDiscards, Is.EqualTo(new[] { Tile.Parse("5m", null) }));
+            Assert.That(doc.Entries().Single().Answer!.DetailedExplanation, Is.EqualTo("保留0m。"));
             RunDialog<AnswerEditor>(window, () => Click(window.Library.EditAnswer), editor =>
             {
-                var ranks = editor.Choices.Children.OfType<StackPanel>().SelectMany(row => row.Children.OfType<ComboBox>());
-                ranks.Single(box => AutomationProperties.GetName(box) == "五万的评级").SelectedItem = "A";
-                editor.Explanation.Text = "保留赤五。";
+                Assert.That(Grade(editor.Answer, "赤五万").SelectedItem, Is.EqualTo("B"));
+                Grade(editor.Answer, "五万").SelectedItem = "S";
+                Grade(editor.Answer, "中").SelectedItem = "S";
+                Grade(editor.Answer, "三万").SelectedItem = "A";
+                Grade(editor.Answer, "四万").SelectedItem = "C";
+                Grade(editor.Answer, "六万").SelectedItem = "D";
                 Click(FindButton(editor, "保存答案"));
             });
+            string[] rankedTiles = ["五万 · 5m", "中 · 7z", "三万 · 3m", "赤五万 · 0m", "四万 · 4m", "六万 · 6m"];
+            Assert.That(InlineFaces(window.Library.RankText), Is.EqualTo(rankedTiles));
+            Assert.That(InlineFaces(window.Library.Explanation), Is.EqualTo(new[] { "赤五万 · 0m" }));
+            CheckRankColors(window.Library.RankText);
             window.Library.Search.Text = "没有匹配";
             Assert.That(window.Library.ProblemList.Items, Is.Empty);
             Click(window.Library.ClearButton);
@@ -98,33 +131,208 @@ internal sealed class DesktopWorkflowTests
             Click(window.Practice.Start);
             Assert.That(window.Practice.Feedback.Visibility, Is.EqualTo(Visibility.Collapsed));
             Assert.That(window.Practice.Submit.IsEnabled, Is.False);
+            window.UpdateLayout();
+            var header = (DockPanel)window.Practice.Finish.Parent;
+            Assert.That(header.Children.OfType<TextBlock>().Single().Text, Is.EqualTo("刷题练习"));
+            Assert.That(window.Practice.Finish.TranslatePoint(new Point(window.Practice.Finish.ActualWidth, 0), header).X,
+                Is.EqualTo(header.ActualWidth).Within(1));
             CheckTileSpacing(window.Practice.Board.ConcealedTiles);
-            Click(FindButton(window.Practice.Board.ConcealedTiles, "切赤五万（0m）"));
+            CheckSingleSelection(window.Practice.Board);
+            Select(FindDiscard(window.Practice.Board, "切赤五万（0m）"));
+            Assert.That(InlineFaces(window.Practice.ChoiceText), Is.EqualTo(new[] { "赤五万 · 0m" }));
             Click(window.Practice.Submit);
             Assert.That(window.Practice.Prompt.Text, Is.EqualTo("回答错误"));
-            Assert.That(window.Practice.Explanation.Text, Is.EqualTo("保留赤五。"));
+            Assert.That(InlineFaces(window.Practice.ChoiceText), Is.EqualTo(new[] { "赤五万 · 0m" }));
+            Assert.That(InlineFaces(window.Practice.Ranks), Is.EqualTo(rankedTiles));
+            CheckRankColors(window.Practice.Ranks);
+            Assert.That(InlineFaces(window.Practice.Explanation), Is.EqualTo(new[] { "赤五万 · 0m" }));
             Click(window.Practice.Next);
             Assert.That(window.Practice.Result.Text, Does.Contain("答错 1 题"));
+            Assert.That(window.Practice.Finish.Visibility, Is.EqualTo(Visibility.Collapsed));
             window.LibraryTab.IsChecked = true;
             Assert.That(window.Library.History.Text, Does.Contain("错 1 次"));
 
+            var before = doc.Entries().Single();
+            RunDialog<ProblemEditor>(window, () => Click(window.Library.EditProblem), editor =>
+            {
+                Assert.That(editor.HandInput.Text, Is.EqualTo(before.HandText));
+                Assert.That(editor.Honba.Text, Is.EqualTo("2"));
+                Assert.That(editor.DoraInput.Text, Is.EqualTo("6z 1m"));
+                Assert.That(Grade(editor.Answer, "中").SelectedItem, Is.EqualTo("S"));
+                Grade(editor.Answer, "二万").SelectedItem = "D";
+                editor.HandInput.Text = "334560m345p678s7z;7z";
+                editor.Turn.Text = "9";
+                Click(editor.AddButton);
+            });
+            var edited = doc.Entries().Single();
+            Assert.That(edited.Problem, Is.Not.EqualTo(before.Problem));
+            Assert.That(edited.Problem.GlobalGameState.TurnNumber, Is.EqualTo(9));
+            Assert.That(edited.Answer!.RanksByTile.ContainsKey(Tile.Parse("2m", null)), Is.False);
+            Assert.That(edited.Metadata.CreateTimeUtc, Is.EqualTo(before.Metadata.CreateTimeUtc));
+            Assert.That((edited.Metadata.AttemptCount, edited.Metadata.MistakeCount), Is.EqualTo((1u, 1u)));
+            RunDialog<ProblemEditor>(window, () => Click(window.Library.EditProblem), editor =>
+            {
+                editor.Honba.Text = "99";
+                editor.Answer.Explanation.Text = "未保存的修改";
+                editor.Close();
+            });
+            Assert.That(doc.Entries().Single().Problem, Is.EqualTo(edited.Problem));
+            Assert.That(doc.Entries().Single().Answer!.DetailedExplanation, Is.EqualTo("保留0m。"));
             doc.Save(path);
-            window.ShowDocument(NotebookDocument.Open(path));
+            ApplicationCommands.Save.Execute(null, window);
+            ApplicationCommands.New.Execute(null, window);
+            Assert.That(window.FileName.Text, Is.EqualTo("未命名错题本"));
+            window.Close();
+            window = CreateWindow();
+            window.Show();
+            Assert.That(window.FileName.Text, Is.EqualTo(path));
             Assert.That(window.SaveState.Text, Is.EqualTo("已保存"));
+            Assert.That(window.Library.History.Text, Does.Contain("错 1 次"));
             window.PracticeTab.IsChecked = true;
             window.Practice.MistakesMode.IsChecked = true;
             Click(window.Practice.Start);
-            Click(FindButton(window.Practice.Board.ConcealedTiles, "切五万（5m）"));
+            CheckSingleSelection(window.Practice.Board); // One of the two identical tiles is now the draw.
+            Select(FindDiscard(window.Practice.Board, "切五万（5m）"));
             Click(window.Practice.Submit);
             Assert.That(window.Practice.Prompt.Text, Is.EqualTo("回答正确"));
+            Click(window.Practice.Finish);
+            Assert.That(window.Practice.Result.Text, Does.Contain("答对 1 题"));
+            CheckUnansweredAndDuplicateEdits(window);
+            CheckListWheelScrolling(window);
+            File.Delete(path);
+            var missing = CreateWindow();
+            Assert.That(missing.FileName.Text, Is.EqualTo("未命名错题本"));
+            Assert.That(missing.SaveState.Text, Does.Contain("无法打开上次的错题本"));
+            Assert.That(missing.Library.ProblemList.Items, Is.Empty);
+            missing.Close();
         }
         finally
         {
             window.ShowDocument(new());
             window.Close();
             app.Shutdown();
-            File.Delete(path);
+            directory.Delete(recursive: true);
         }
+    }
+
+    private static void CheckListWheelScrolling(MainWindow window)
+    {
+        var document = new NotebookDocument();
+        for (int turn = 0; turn < 30; turn++)
+            document.TryAdd(new(GlobalGameState.Create([], Wind.East, Wind.East, 1, turn), Notation.Example.Hand));
+        window.ShowDocument(document);
+        window.UpdateLayout();
+
+        var list = window.Library.ProblemList;
+        var first = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+        var panel = (VirtualizingStackPanel)VisualTreeHelper.GetParent(first);
+        var scroll = panel.ScrollOwner;
+        var selected = list.SelectedItem;
+        Assert.That(scroll.ExtentHeight, Is.EqualTo(list.Items.Count));
+        Assert.That(scroll.ScrollableHeight, Is.GreaterThan(3));
+
+        void CheckWheel(int delta, double expectedOffset)
+        {
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex((int)scroll.VerticalOffset);
+            var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+            row.RaiseEvent(wheel);
+            if (!wheel.Handled)
+            {
+                wheel.RoutedEvent = Mouse.MouseWheelEvent;
+                row.RaiseEvent(wheel);
+            }
+            window.UpdateLayout();
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(expectedOffset), $"Wheel delta {delta}");
+        }
+
+        CheckWheel(120, 0);
+        CheckWheel(60, 0);
+        CheckWheel(-120, 1);
+        CheckWheel(-60, 1);
+        CheckWheel(-60, 2);
+        CheckWheel(120, 1);
+        CheckWheel(-240, 3);
+        scroll.ScrollToBottom();
+        window.UpdateLayout();
+        CheckWheel(-120, scroll.ScrollableHeight);
+        CheckWheel(120, scroll.ScrollableHeight - 1);
+        Assert.That(list.SelectedItem, Is.SameAs(selected));
+    }
+
+    private static void CheckUnansweredAndDuplicateEdits(MainWindow window)
+    {
+        var document = new NotebookDocument();
+        document.SetAnswer(Notation.Example, new(new Dictionary<Tile, DiscardRank> { [Tile.Parse("1z", null)] = DiscardRank.C }, "先看05p。"));
+        window.ShowDocument(document);
+        Assert.That(InlineFaces(window.Library.RankText), Is.EqualTo(new[] { "东 · 1z" }));
+        Assert.That(AutomationProperties.GetName(window.Library.RankText), Does.Contain("不可切牌的评级（练习时忽略）  C  1z"));
+        Assert.That(InlineFaces(window.Library.Explanation), Is.EqualTo(new[] { "赤五筒 · 0p", "五筒 · 5p" }));
+        RunDialog<ProblemEditor>(window, () => window.Library.Add(Notation.ExampleHand), editor =>
+        {
+            Assert.That(editor.AddButton.IsEnabled, Is.False);
+            editor.Honba.Text = "1";
+            Click(editor.AddButton);
+        });
+        var selected = (ProblemEntry)window.Library.ProblemList.SelectedItem;
+        Assert.That(selected.Answer, Is.Null);
+        Assert.That(InlineFaces(window.Library.RankText), Is.Empty);
+        Assert.That(InlineFaces(window.Library.Explanation), Is.Empty);
+        Assert.That(AutomationProperties.GetName(window.Library.RankText), Does.StartWith("尚未设置切牌评级").And.Not.Contain("1z"));
+        Assert.That(selected.Problem.GlobalGameState.Honba, Is.EqualTo(1));
+        RunDialog<ProblemEditor>(window, () => Click(window.Library.EditProblem), editor =>
+        {
+            editor.Honba.Text = "0";
+            Assert.That(editor.AddButton.IsEnabled, Is.False);
+            Assert.That(editor.Feedback.Text, Does.Contain("已有相同手牌与局况"));
+            editor.Close();
+        });
+        Assert.That(document.Notebook.EnumerateProblems(), Is.EquivalentTo(new[] { Notation.Example, selected.Problem }));
+    }
+
+    private static ComboBox Grade(AnswerFields fields, string tileName) =>
+        Descendants(fields.Choices).OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == $"{tileName}的评级");
+
+    private static string[] InlineFaces(TileTextBlock block) => block.Inlines.OfType<InlineUIContainer>()
+        .Select(inline => AutomationProperties.GetName((TileFace)inline.Child)).ToArray();
+
+    private static void CheckRankColors(TextBlock block)
+    {
+        var colors = block.Inlines.OfType<Run>()
+            .Where(run => run.ReadLocalValue(TextElement.ForegroundProperty) != DependencyProperty.UnsetValue)
+            .Select(run => (run.Text, ((SolidColorBrush)run.Foreground).Color.ToString()));
+        Assert.That(colors, Is.EqualTo(new[] {
+            ("S", "#FF8DD9AF"), ("A", "#FFB9DE64"), ("B", "#FFF5D65A"), ("C", "#FFFFA04D"), ("D", "#FFFF7373") }));
+    }
+
+    private static void CheckSingleSelection(HandBoard board)
+    {
+        var choices = Descendants(board.ConcealedTiles).OfType<RadioButton>().ToArray();
+        var copies = choices.Where(choice => AutomationProperties.GetName(choice) == "切中（7z）").ToArray();
+        Assert.That(copies, Has.Length.EqualTo(2));
+        foreach (var copy in copies)
+        {
+            Select(copy);
+            Assert.That(choices.Where(choice => choice.IsChecked == true), Is.EqualTo(new[] { copy }));
+        }
+    }
+
+    private static RadioButton FindDiscard(HandBoard board, string name) =>
+        Descendants(board.ConcealedTiles).OfType<RadioButton>().Single(choice => AutomationProperties.GetName(choice) == name);
+
+    private static void Select(RadioButton choice) =>
+        ((ISelectionItemProvider)new RadioButtonAutomationPeer(choice)).Select();
+
+    [Test, Apartment(ApartmentState.STA)]
+    public void ExplanationKeepsTextAndRendersMpszGroupsInWrittenOrder()
+    {
+        const string text = "留05p21s，切1z。\n0z、9z、x2m、3ms";
+        var block = new TileTextBlock();
+        block.SetTileText(text);
+        Assert.That(InlineFaces(block), Is.EqualTo(new[] { "赤五筒 · 0p", "五筒 · 5p", "二索 · 2s", "一索 · 1s", "东 · 1z" }));
+        Assert.That(string.Concat(block.Inlines.OfType<Run>().Select(run => run.Text)), Is.EqualTo("留，切。\n0z、9z、x2m、3ms"));
+        Assert.That(AutomationProperties.GetName(block), Is.EqualTo(text));
+        block.SetTileText("请选择切牌。");
+        Assert.That(InlineFaces(block), Is.Empty);
     }
 
     private static void CheckPreviewWhileTyping(ProblemEditor editor)
@@ -169,7 +377,7 @@ internal sealed class DesktopWorkflowTests
         editor.UpdateLayout();
         Assert.That(preview.ConcealedStrip.ActualWidth, Is.LessThan(preview.ConcealedTiles.ActualWidth));
         var strip = RenderAtDeviceDpi(preview.ConcealedStrip);
-        Assert.That(PixelAt(strip, 0, strip.PixelHeight / 2), Is.EqualTo(0xff808080u));
+        AssertBorderShade(PixelAt(strip, 0, strip.PixelHeight / 2), PixelAt(strip, 1, strip.PixelHeight / 2));
 
         editor.HandInput.Text = "1m[2222m][3333p-][4444s][555z=5z];7z";
         editor.DoraInput.Text = "1z 2z 3z 4z 6z";
@@ -211,6 +419,13 @@ internal sealed class DesktopWorkflowTests
         var pixel = new uint[1];
         bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, sizeof(uint), 0);
         return pixel[0];
+    }
+
+    private static void AssertBorderShade(uint edge, uint artwork)
+    {
+        // The border overlays black at alpha 64 on the tile's existing background.
+        for (int shift = 0; shift < 24; shift += 8)
+            Assert.That((byte)(edge >> shift), Is.EqualTo((byte)(artwork >> shift) * (191d / 255)).Within(3));
     }
 
     private static void CheckTileSpacing(Panel row)

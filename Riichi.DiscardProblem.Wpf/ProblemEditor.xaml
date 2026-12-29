@@ -25,7 +25,7 @@
 
         <StackPanel Grid.Row="1" Margin="0,10,0,8">
             <DockPanel Margin="0,0,0,4">
-                <Button DockPanel.Dock="Right" Content="填入示例" Padding="10,1" MinHeight="24" Click="Example_Click"/>
+                <!--<Button DockPanel.Dock="Right" Content="填入示例" Padding="10,1" MinHeight="24" Click="Example_Click"/>-->
                 <TextBlock Text="手牌记法" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
             </DockPanel>
             <TextBox x:Name="HandInput" FontFamily="Consolas" FontSize="18" TextChanged="Input_Changed"
@@ -58,6 +58,8 @@
                         加杠 [5555p=]。写作 [555p=0p] 时，加上的牌是赤五筒。
                     </TextBlock>
                 </Expander>
+                <TextBlock Text="参考答案（选填）" Style="{StaticResource SectionTitle}" Margin="0,14,0,8"/>
+                <local:AnswerFields x:Name="Answer"/>
             </StackPanel>
         </ScrollViewer>
 

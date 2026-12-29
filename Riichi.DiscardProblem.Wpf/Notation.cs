@@ -24,15 +24,17 @@ internal static class Notation
     internal static IEnumerable<Tile> Discards(Hand hand) =>
         Enumerable.Range(0, hand.ConcealedCount).Select(i => hand[i]).Distinct();
 
-    internal static string Ranks(HandDiscardReferenceAnswer? answer, Hand hand, bool concealed = true) => answer is null ? "" :
-        string.Join("     ", answer.RanksByTile.Where(p => hand.ContainsConcealed(p.Key) == concealed).OrderByDescending(p => p.Value).ThenBy(p => p.Key)
-            .GroupBy(p => p.Value).Select(g => $"{g.Key}  {string.Join("  ", g.Select(p => p.Key))}"));
+    internal static IEnumerable<IGrouping<DiscardRank, Tile>> RankGroups(HandDiscardReferenceAnswer? answer, Hand hand, bool concealed = true) =>
+        answer is null ? [] : answer.RanksByTile.Where(p => hand.ContainsConcealed(p.Key) == concealed)
+            .OrderByDescending(p => p.Value).ThenBy(p => p.Key).GroupBy(p => p.Value, p => p.Key);
 
     internal static (HandDiscardProblem Problem, string Error) ReadDraft(string handText, Wind round, Wind seat,
-        int number, string turnText, string honbaText, string doraText)
+        int number, string turnText, string honbaText, string doraText, Hand originalHand = default)
     {
         if (!Hand.TryParse(handText, null, out var hand))
             return (default, "手牌记法无效。请检查花色、副露括号和摸牌分隔符。");
+        if (hand.MeldCount > 0 && originalHand.MeldCount > 0)
+            hand = PreserveMeldDetails(hand, originalHand);
         var draft = new HandDiscardProblem(default, hand);
         if (!int.TryParse(turnText, out int turn) || turn is < 0 or > 31)
             return (draft, "巡目须为 0 至 31 的整数。");
@@ -47,6 +49,29 @@ internal static class Notation
         if (!hand.IsCompleteSize)
             return (draft, $"当前为 {hand.EffectiveCount} 张有效牌，还差 {Hand.MaxEffectiveCount - hand.EffectiveCount} 张。每组副露计 3 张。");
         return (draft, draft.IsValid ? "" : "手牌与指示牌合计超出牌数上限。同种牌最多四张，每门最多一张赤五。");
+    }
+
+    private static Hand PreserveMeldDetails(Hand hand, Hand original)
+    {
+        // MPSZ omits the discarder and the called tile. Keep those details on surviving melds.
+        Span<Meld> oldMelds = stackalloc Meld[original.MeldCount];
+        Span<Meld> melds = stackalloc Meld[hand.MeldCount];
+        original.CopyMeldsTo(oldMelds);
+        hand.CopyMeldsTo(melds);
+        foreach (ref var meld in melds)
+        {
+            string notation = meld.ToString();
+            for (int i = 0; i < oldMelds.Length; i++)
+            {
+                if (oldMelds[i].ToString() == notation)
+                {
+                    meld = oldMelds[i];
+                    oldMelds[i] = default;
+                    break;
+                }
+            }
+        }
+        return hand.WithMelds(melds);
     }
 
     private static bool TryReadIndicators(string text, Span<Tile> tiles, out int count)

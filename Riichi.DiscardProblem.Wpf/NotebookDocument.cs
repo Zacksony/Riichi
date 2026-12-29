@@ -21,29 +21,22 @@ internal sealed class NotebookDocument
         string target = Path.GetFullPath(path);
         byte[] buffer = new byte[Notebook.GetBinarySize()];
         int written = HandDiscardNotebook.Serialize(Notebook, buffer);
-        string temporary = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());
-        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        try
-        {
-            using (stream)
-            {
-                stream.Write(buffer.AsSpan(0, written));
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, target, overwrite: true);
-        }
-        catch
-        {
-            File.Delete(temporary);
-            throw;
-        }
+        NotebookFiles.WriteAtomically(target, buffer.AsSpan(0, written));
         FilePath = target;
         IsDirty = false;
     }
 
-    internal bool TryAdd(HandDiscardProblem problem)
+    internal bool TryAdd(HandDiscardProblem problem, HandDiscardReferenceAnswer? answer = null)
     {
-        if (!problem.IsValid || !Notebook.TryAddProblem(problem))
+        if (!problem.IsValid || !Notebook.TryAddProblem(problem, answer))
+            return false;
+        IsDirty = true;
+        return true;
+    }
+
+    internal bool TryUpdate(HandDiscardProblem original, HandDiscardProblem replacement, HandDiscardReferenceAnswer? answer)
+    {
+        if (!replacement.IsValid || !Notebook.TryUpdateProblem(original, replacement, answer))
             return false;
         IsDirty = true;
         return true;

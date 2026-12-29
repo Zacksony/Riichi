@@ -106,10 +106,36 @@ public class HandDiscardNotebook : IBinarySerializable<HandDiscardNotebook>
     }
 
     /// <summary>Adds an unanswered problem with fresh metadata. Returns false if the problem already exists.</summary>
-    public bool TryAddProblem(in HandDiscardProblem problem)
+    public bool TryAddProblem(in HandDiscardProblem problem) => TryAddProblem(in problem, null);
+
+    /// <summary>Adds a problem and its optional reference answer together. Returns false if the problem already exists.</summary>
+    /// <exception cref="ArgumentException">The supplied answer contains invalid ranks, tiles, or text.</exception>
+    public bool TryAddProblem(in HandDiscardProblem problem, HandDiscardReferenceAnswer? answer)
     {
+        var pack = ProblemContentPack.FromAnswer(answer);
+        pack.MetaData = HandDiscardProblemMetaData.New();
         lock (_baseDict)
-            return _baseDict.TryAdd(problem, new(HandDiscardProblemMetaData.New()));
+            return _baseDict.TryAdd(problem, pack);
+    }
+
+    /// <summary>Replaces a problem and its optional answer while preserving its creation time and practice counts.</summary>
+    /// <returns>False if the original is missing or a different entry already has the replacement key.</returns>
+    /// <exception cref="ArgumentException">The supplied answer contains invalid ranks, tiles, or text.</exception>
+    public bool TryUpdateProblem(in HandDiscardProblem original, in HandDiscardProblem replacement, HandDiscardReferenceAnswer? answer)
+    {
+        var updated = ProblemContentPack.FromAnswer(answer);
+        lock (_baseDict)
+        {
+            bool keyChanged = original != replacement;
+            if (!_baseDict.TryGetValue(original, out var existing) || (keyChanged && _baseDict.ContainsKey(replacement)))
+                return false;
+            updated.MetaData = existing.MetaData;
+            updated.MetaData.Touch();
+            _baseDict[replacement] = updated;
+            if (keyChanged)
+                _baseDict.Remove(original);
+            return true;
+        }
     }
 
     /// <summary>Indicates whether the problem has a stored reference answer.</summary>
@@ -145,21 +171,20 @@ public class HandDiscardNotebook : IBinarySerializable<HandDiscardNotebook>
     public void SetAnswer(in HandDiscardProblem problem, HandDiscardReferenceAnswer answer)
     {
         ArgumentNullException.ThrowIfNull(answer);
-        var snapshot = answer.CreateSnapshot(out int answerSize);
+        var pack = ProblemContentPack.FromAnswer(answer);
 
         lock (_baseDict)
         {
-            HandDiscardProblemMetaData metadata;
             if (_baseDict.TryGetValue(problem, out var existing))
             {
-                metadata = existing.MetaData;
-                metadata.Touch();
+                pack.MetaData = existing.MetaData;
+                pack.MetaData.Touch();
             }
             else
             {
-                metadata = HandDiscardProblemMetaData.New();
+                pack.MetaData = HandDiscardProblemMetaData.New();
             }
-            _baseDict[problem] = new(metadata, snapshot, answerSize);
+            _baseDict[problem] = pack;
         }
     }
 
@@ -193,6 +218,13 @@ public class HandDiscardNotebook : IBinarySerializable<HandDiscardNotebook>
         public HandDiscardProblemMetaData MetaData = metaData;
         public HandDiscardReferenceAnswer? Answer { get; } = answer;
         public int BinarySize { get; } = checked(HandDiscardProblemMetaData.BinarySize + answerSize);
+
+        public static ProblemContentPack FromAnswer(HandDiscardReferenceAnswer? answer)
+        {
+            int size = 0;
+            var snapshot = answer?.CreateSnapshot(out size);
+            return new(default, snapshot, size);
+        }
 
         public static int Serialize(ProblemContentPack value, Span<byte> destination)
         {

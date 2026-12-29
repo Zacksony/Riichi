@@ -87,6 +87,44 @@ internal sealed class HandDiscardNotebookTests
     }
 
     [Test]
+    public void EditingAProblemPreservesHistoryAndCommitsItsAnswerAtomically()
+    {
+        var notebook = new HandDiscardNotebook();
+        var original = Problem(1);
+        var replacement = Problem(2);
+        var occupied = Problem(3);
+        var ranks = new Dictionary<Tile, DiscardRank> { [Tile.Parse("5p", null)] = DiscardRank.S };
+        var answer = new HandDiscardReferenceAnswer(ranks, "first");
+        var invalid = answer with { DetailedExplanation = "\uD800" };
+        Assert.Catch<ArgumentException>(() => notebook.TryAddProblem(original, invalid));
+        Assert.That(notebook.ProblemCount, Is.Zero);
+        Assert.That(notebook.TryAddProblem(original, answer), Is.True);
+        ranks.Clear();
+        Assert.That(notebook.TryGetAnswer(original, out var stored), Is.True);
+        Assert.That(stored!.RanksByTile.Count, Is.EqualTo(1));
+        notebook.TryAddAttemptCount(original, false);
+        notebook.TryGetMetaData(original, out var history);
+        notebook.TryAddProblem(occupied);
+        var bytes = Encode(notebook);
+        Assert.That(notebook.TryAddProblem(original, null), Is.False);
+        Assert.That(notebook.TryUpdateProblem(replacement, original, null), Is.False);
+        Assert.That(notebook.TryUpdateProblem(original, occupied, null), Is.False);
+        Assert.Catch<ArgumentException>(() => notebook.TryUpdateProblem(original, replacement, invalid));
+        Assert.That(Encode(notebook), Is.EqualTo(bytes));
+
+        Assert.That(notebook.TryUpdateProblem(original, replacement, stored with { DetailedExplanation = "edited" }), Is.True);
+        Assert.That(notebook.TryGetMetaData(original, out _), Is.False);
+        Assert.That(notebook.TryGetMetaData(replacement, out var updated), Is.True);
+        Assert.That(updated, Is.EqualTo(history with { UpdateTimeUtc = updated.UpdateTimeUtc }));
+        Assert.That(updated.UpdateTimeUtc, Is.GreaterThanOrEqualTo(history.UpdateTimeUtc));
+        Assert.That(notebook.TryGetAnswer(replacement, out var saved), Is.True);
+        Assert.That(saved!.DetailedExplanation, Is.EqualTo("edited"));
+        Assert.That(notebook.TryUpdateProblem(replacement, replacement, null), Is.True);
+        Assert.That(notebook.HasAnswer(replacement), Is.False);
+        Assert.That(notebook.ProblemCount, Is.EqualTo(2));
+    }
+
+    [Test]
     public void FixedBytesPreserveAbsentAnswersUnicodeAndRecordBoundaries()
     {
         byte[] frame = Convert.FromHexString(NotebookHex);

@@ -19,6 +19,11 @@
     <SolidColorBrush x:Key="FeltText" Color="#D0E6D6"/>
     <SolidColorBrush x:Key="Alert" Color="#FFAB9E"/>
 
+    <SolidColorBrush x:Key="RankA" Color="#B9DE64"/>
+    <SolidColorBrush x:Key="RankB" Color="#F5D65A"/>
+    <SolidColorBrush x:Key="RankC" Color="#FFA04D"/>
+    <SolidColorBrush x:Key="RankD" Color="#FF7373"/>
+
     <Style TargetType="Window">
         <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
         <Setter Property="FontSize" Value="14"/>
